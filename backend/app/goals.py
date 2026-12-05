@@ -159,6 +159,12 @@ def goals_view(db: Session, month_id: int | None) -> dict:
 
     # Extra savings, month by month, shared to open goals in priority order.
     from_savings = {g.id: ZERO for g in goals}
+    savings_this_month = {g.id: ZERO for g in goals}
+    from_leftover = {g.id: ZERO for g in goals}
+    # The savings wallet: everything saved (the % of each payment, and leftovers saved), what of it
+    # went to projects on the savings plan, and what is still kept. Per currency, all months.
+    wallet_saved: dict[str, Decimal] = {}
+    wallet_kept: dict[str, Decimal] = {}
     still_needed = {
         g.id: g.target - g.opening_amount - per_goal_lines[g.id] - sum((e.amount for e in g.entries), ZERO)
         for g in goals
@@ -176,8 +182,19 @@ def goals_view(db: Session, month_id: int | None) -> dict:
         )
         for arrival in arrivals:
             for alloc in arrival.allocations:
-                if alloc.kind == "savings":
+                if alloc.kind == "savings" or (alloc.kind == "leftover" and alloc.goal_id is None):
                     pool[arrival.currency_code] = pool.get(arrival.currency_code, ZERO) + alloc.amount
+                elif alloc.kind == "leftover" and alloc.goal_id in by_id:
+                    goal = by_id[alloc.goal_id]  # a leftover given straight to a project
+                    amount = convert(alloc.amount, arrival.currency_code, goal.currency_code, m.fx_rate_ntd_kes)
+                    from_leftover[goal.id] += amount
+                    still_needed[goal.id] -= amount
+                    per_goal_history[goal.id].append({
+                        "when": arrival.received_date.isoformat(), "sort": (m.year, m.month, 2),
+                        "source": "Left over from a payment", "amount": amount,
+                    })
+        for code, amount in pool.items():
+            wallet_saved[code] = wallet_saved.get(code, ZERO) + amount
         if not pool:
             continue
         planned_lines = {g.id: ZERO for g in goals}
@@ -204,6 +221,9 @@ def goals_view(db: Session, month_id: int | None) -> dict:
                 })
                 if chosen is not None and m.id == chosen.id:
                     shared_this_month += convert(give, goal.currency_code, "KES", m.fx_rate_ntd_kes)
+                    savings_this_month[goal.id] += give
+        for code, amount in pool.items():
+            wallet_kept[code] = wallet_kept.get(code, ZERO) + amount
         if chosen is not None and m.id == chosen.id:
             unshared = {code: amount for code, amount in pool.items() if amount > 0}
 
@@ -223,7 +243,7 @@ def goals_view(db: Session, month_id: int | None) -> dict:
     rate = chosen.fx_rate_ntd_kes if chosen else Decimal("1")
     for g in goals:
         entries = sum((e.amount for e in g.entries), ZERO)
-        funded = g.opening_amount + per_goal_lines[g.id] + from_savings[g.id] + entries
+        funded = g.opening_amount + per_goal_lines[g.id] + from_savings[g.id] + from_leftover[g.id] + entries
         needed = max(ZERO, g.target - funded)
         spent = sum((i.actual or ZERO for i in g.items), ZERO)
         estimate = sum((i.estimate for i in g.items), ZERO)
@@ -273,7 +293,8 @@ def goals_view(db: Session, month_id: int | None) -> dict:
             "months_planned": months_planned, "term": term, "suggested_monthly": suggested, "importance": g.importance, "status": g.status, "rank": g.rank,
             "funded_from": g.funded_from, "funding": g.funding, "note": g.note,
             "funded": funded, "from_lines": per_goal_lines[g.id], "from_savings": from_savings[g.id],
-            "from_entries": entries,
+            "from_entries": entries, "from_leftover": from_leftover[g.id],
+            "savings_this_month": savings_this_month[g.id],
             "needed": needed, "percent": round(float(funded / g.target * 100), 1) if g.target > 0 else None,
             "spent": spent, "estimate": estimate,
             "this_month": this_month, "pace": pace, "months_left": months_left,
@@ -303,6 +324,11 @@ def goals_view(db: Session, month_id: int | None) -> dict:
         "savings_shared_kes": shared_this_month,
         "savings_unshared": unshared,
         "linkable_lines": linkable,
+        "savings_wallet": {
+            "saved": wallet_saved,
+            "kept": wallet_kept,
+            "shared": {code: wallet_saved[code] - wallet_kept.get(code, ZERO) for code in wallet_saved},
+        },
     })
 
 

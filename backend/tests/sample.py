@@ -54,9 +54,6 @@ PLAN = {
         ("Savings", [
             ("Chama contribution", FIX, E, 3000, "Monthly chama contribution", "saving"),
         ]),
-        ("My Savings", [
-            ("Core saving", FIX, E, 6000, "A fixed amount saved every month. Change or remove it.", "saving"),
-        ]),
     ]),
 }
 
@@ -85,7 +82,6 @@ SAMPLE = Starter(
         "Parents": "Parent",
         "School": "School",
         "Savings": "Partner",
-        "My Savings": "Me – Bank",
     },
     goals=[
         ("Emergency Fund (Kenya)", "saving_goal", "Emergency", "KES", 100000, 0, 3000, "2027-12-31",

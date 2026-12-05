@@ -397,7 +397,8 @@ def export_month(month_id: int, db: Session = Depends(get_db)):
         payments.append([arr.received_date.isoformat(), arr.source.name,
                          currency_labels(db).get(arr.currency_code, arr.currency_code), arr.amount,
                          parts.get("essential", ZERO) + parts.get("flexible", ZERO),
-                         parts.get("core_saving", ZERO) + parts.get("savings", ZERO), parts.get("project", ZERO),
+                         parts.get("core_saving", ZERO) + parts.get("savings", ZERO) + parts.get("leftover", ZERO),
+                         parts.get("project", ZERO),
                          parts.get("free", ZERO)])
     sv = sends_view(db, full)
     names, home = currency_labels(db), get_profile(db)["home_country"]

@@ -16,6 +16,7 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, delete, s
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from .managed_lines import sync_open_months
+from .split import reshare_if_rules_changed
 from .db import LEGACY_DB, data_dir, engine_for, forget_engine, migrate, open_session
 from .seed import seed_goals_if_missing, seed_if_empty, seed_income_if_missing, seed_recipients_if_missing
 
@@ -88,7 +89,8 @@ def prepare_budget_db(path: Path) -> None:
         seed_income_if_missing(db)
         seed_recipients_if_missing(db)
         seed_goals_if_missing(db)
-        sync_open_months(db)  # chama rounds in the month plans
+        sync_open_months(db)  # chama rounds and wallet projects in the month plans
+        reshare_if_rules_changed(db)  # payments split under older rules are shared out again once
         db.commit()
 
 

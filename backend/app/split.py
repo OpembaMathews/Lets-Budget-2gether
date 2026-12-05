@@ -1,12 +1,11 @@
 """Income rules: the plan fit check, the split of each payment, and the month view.
 
-Order of every split (docs/DESIGN.md, section 5, step 3):
-  1. core saving, once a month, from a reliable source
-  2. savings from the source's own rule
-  3. essential lines in the payment's currency
-  4. essential lines in the other currency (the amount to send)
-  5. flexible lines, same currency then the other
-  6. whatever is left is free to spend
+Order of every split (savings first, the default):
+  1. savings: the percentage of the payment set on its income source, the one savings plan
+  2. essential lines in the payment's currency, then in the other currency (the amount to send)
+  3. flexible lines, same currency then the other
+  4. lines of projects paid from the main wallet, in project priority order
+  5. whatever is left: free, unless the user chose to save it or give it to a project
 """
 from datetime import date
 from decimal import Decimal
@@ -80,24 +79,25 @@ def rule_savings(source: IncomeSource, amount: Decimal) -> Decimal:
 
 
 def split_order(db: Session | None) -> str:
-    """The order money is shared out in. Bills first unless the user chose otherwise."""
+    """The order money is shared out in. Savings first unless the user chose otherwise."""
     if db is None:
-        return "bills_first"
+        return "savings_first"
     setting = db.get(AppSetting, "split_order")
-    return setting.value if setting is not None else "bills_first"
+    return setting.value if setting is not None else "savings_first"
 
 
 def suggest_split(month: Month, source: IncomeSource, amount: Decimal, covered: dict[int, Decimal]) -> list[dict]:
     """Divide one payment. Returns slices that add up to exactly the payment.
 
-    Bills first (the default):
-      1. bills: every KE and TW line that is not the core saving and not a project,
+    Savings first (the default):
+      1. savings from the source's rule, worked out on the whole payment
+      2. bills: every KE and TW line that is not a project line,
          essentials before flexible, the payment's own currency first
-      2. the core saving, from reliable income only
-      3. extra savings from the source's rule, worked out on the whole payment
-      4. project lines, in project priority order
-      5. the rest is free to spend
-    Savings first: core saving, extra savings, then every line, then free.
+      3. project lines, in project priority order
+      4. the rest is free to spend
+    Bills first: bills, then savings, then project lines, then free.
+    A core saving line (from budgets made before the one savings plan) is paid right after
+    the savings in either order, from reliable income only.
     """
     rate = month.fx_rate_ntd_kes
     currency = source.currency_code
@@ -159,21 +159,21 @@ def suggest_split(month: Month, source: IncomeSource, amount: Decimal, covered: 
     def spent_on_lines() -> Decimal:
         return sum((x["amount"] for x in slices if x["kind"] in ("essential", "flexible")), ZERO)
 
+    bills = [l for l in lines if not l.is_core and l.goal_id is None]
+    projects = sorted(
+        (l for l in lines if not l.is_core and l.goal_id is not None),
+        key=lambda l: (l.goal.rank if l.goal is not None else 10**6, l.sort_order, l.id),
+    )
     if order == "savings_first":
-        take_core()
         take_rule_savings()
-        pay_lines([l for l in lines if not l.is_core])
+        take_core()
+        pay_lines(bills)
     else:
-        bills = [l for l in lines if not l.is_core and l.goal_id is None]
-        projects = sorted(
-            (l for l in lines if not l.is_core and l.goal_id is not None),
-            key=lambda l: (l.goal.rank if l.goal is not None else 10**6, l.sort_order, l.id),
-        )
         pay_lines(bills)
         take_core()
         take_rule_savings()
-        for line in projects:  # in project priority order, not plan order
-            remaining -= fund_line(line, "project", remaining)
+    for line in projects:  # in project priority order, not plan order
+        remaining -= fund_line(line, "project", remaining)
 
     if remaining > 0:
         slices.append({"kind": "free", "amount": remaining, "budget_line_id": None, "line_amount": None})
@@ -181,9 +181,35 @@ def suggest_split(month: Month, source: IncomeSource, amount: Decimal, covered: 
 
 
 def store_slices(arrival: IncomeArrival, slices: list[dict]) -> None:
+    """Keep a payment's split, with its leftover saved or given to a project if the user chose so."""
     arrival.allocations.clear()
+    goal_id = arrival.leftover_goal_id if arrival.leftover_to == "project" else None
+    keep = arrival.leftover_to == "savings" or goal_id is not None
     for item in slices:
+        if item["kind"] in ("free", "leftover"):
+            item = {**item, "kind": "leftover" if keep else "free", "goal_id": goal_id}
         arrival.allocations.append(Allocation(**item))
+
+
+# Bumped when the way payments are split changes, so open months are shared out again once.
+SPLIT_VERSION = "2"  # 2: one savings plan, savings first, leftover money
+
+
+def reshare_if_rules_changed(db: Session) -> None:
+    """Split every open month's payments again if they were split under older rules."""
+    setting = db.get(AppSetting, "split_version")
+    if setting is not None and setting.value == SPLIT_VERSION:
+        return
+    from .income import load_month
+
+    for month_id in db.scalars(select(Month.id).where(Month.status != "closed")).all():
+        month = load_month(db, month_id)
+        if month.arrivals:
+            resplit_month(month)
+    if setting is None:
+        db.add(AppSetting(key="split_version", value=SPLIT_VERSION))
+    else:
+        setting.value = SPLIT_VERSION
 
 
 def resplit_month(month: Month) -> None:
@@ -273,7 +299,7 @@ def income_view(db: Session, month: Month) -> dict:
         for alloc in arrival.allocations:
             line = lines.get(alloc.budget_line_id) if alloc.budget_line_id else None
             # a saving line is paid with the bills, but the money is still saved
-            if alloc.kind in ("core_saving", "savings", "project") or (line is not None and line.kind == "saving"):
+            if alloc.kind in ("core_saving", "savings", "project", "leftover") or (line is not None and line.kind == "saving"):
                 savings.add(arrival.currency_code, alloc.amount)
             elif alloc.kind == "free":
                 free.add(arrival.currency_code, alloc.amount)

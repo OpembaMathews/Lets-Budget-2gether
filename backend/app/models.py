@@ -19,7 +19,9 @@ PRIORITIES = ("essential", "flexible")
 ACCOUNT_KINDS = ("bank", "mobile_money", "savings", "chama")
 RELIABILITIES = ("regular", "irregular")
 RULE_TYPES = ("none", "percent_first", "fixed_first", "three_way")
-ALLOCATION_KINDS = ("core_saving", "savings", "essential", "flexible", "project", "free")
+# "leftover": what a payment had left after everything else, which the user chose to save
+# (no project) or give to a project (goal_id); otherwise that rest is "free".
+ALLOCATION_KINDS = ("core_saving", "savings", "essential", "flexible", "project", "leftover", "free")
 SPLIT_ORDERS = ("bills_first", "savings_first")
 
 
@@ -206,6 +208,11 @@ class IncomeArrival(Base):
     # True once the user has changed the split by hand. Such a split is kept as it
     # is; every other split is worked out again whenever payments change.
     adjusted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # What to do with the money this payment has left over: None keeps it free to spend,
+    # "savings" puts it in the savings wallet, "project" gives it to leftover_goal_id.
+    leftover_to: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    leftover_goal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("goal.id", ondelete="SET NULL", name="fk_income_arrival_leftover_goal"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     month: Mapped[Month] = relationship(back_populates="arrivals")
@@ -229,6 +236,9 @@ class Allocation(Base):
     )
     # The same slice in the budget line's own currency.
     line_amount: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    # A leftover slice given to a project
+    goal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("goal.id", ondelete="SET NULL", name="fk_allocation_goal"), nullable=True)
 
     arrival: Mapped[IncomeArrival] = relationship(back_populates="allocations")
     line: Mapped[BudgetLine | None] = relationship()

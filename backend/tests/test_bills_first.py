@@ -1,4 +1,5 @@
-"""Bills first (the default): the first money in pays every KE and TW bill before any saving."""
+"""Bills first (a choice in Settings): the first money in pays every KE and TW bill before any saving.
+Savings first is the default (see test_savings_plan.py)."""
 from decimal import Decimal
 
 import pytest
@@ -13,6 +14,7 @@ def api(client, session_factory):
     with session_factory() as session:
         seed_income_if_missing(session)
         seed_goals_if_missing(session)
+    assert client.put("/api/settings/split-order", json={"order": "bills_first"}).status_code == 200
     return client
 
 
@@ -49,8 +51,8 @@ def bills_left_kes(api):
     return left
 
 
-def test_bills_first_is_the_default(api):
-    assert api.get("/api/settings/split-order").json() == {"order": "bills_first"}
+def test_savings_first_is_the_default(client):
+    assert client.get("/api/settings/split-order").json() == {"order": "savings_first"}
 
 
 def test_the_first_payment_goes_to_bills_before_any_saving(api):
@@ -72,12 +74,11 @@ def test_savings_come_from_what_is_left_after_bills(api):
     second = next(a for a in v["arrivals"] if a["source_name"] == "Part-time job")
     k = kinds(second)
     assert bills_left_kes(api) == D("0")                 # every bill is covered now
-    assert k["core_saving"] == D("1500.00")              # KES 6,000 at 4, after the bills
-    assert k["savings"] == D("3200.00")                  # 20% of 16,000
+    assert k["savings"] == D("3200.00")                  # 20% of 16,000, after the bills
     assert sum(k.values()) == D("16000.00")
-    # the core saving was taken once, and only by the second payment
+    # the first payment went to bills only
     first = next(a for a in v["arrivals"] if a["source_name"] == "Main job")
-    assert "core_saving" not in kinds(first)
+    assert "savings" not in kinds(first)
 
 
 def test_project_lines_are_funded_in_project_priority_order(api):
@@ -94,7 +95,7 @@ def test_project_lines_are_funded_in_project_priority_order(api):
     order = [land["id"]] + [g["id"] for g in goals if g["id"] != land["id"]]
     assert api.put("/api/goals/order", json={"ids": order}).status_code == 200
 
-    v = pay(api, "Main job", "30000", "2026-11-05")   # bills, core and 20% leave about 2,580 NTD
+    v = pay(api, "Main job", "27000", "2026-11-05")   # bills and 20% leave a little over 3,250 NTD
     projects = [x for x in v["arrivals"][0]["allocations"] if x["kind"] == "project"]
     # land is first; the active Chama fund comes before the planning sewing machine
     assert [x["line_name"] for x in projects] == ["Land savings", "Chama contribution", "Business equipment"]
@@ -111,10 +112,10 @@ def test_switching_the_order_shares_out_existing_payments_again(api):
     m = month(api)
     v = api.get(f"/api/months/{m['id']}/income").json()
     k = kinds(v["arrivals"][0])
-    assert k["core_saving"] == D("1500.00") and k["savings"] == D("2400.00")
+    assert k["savings"] == D("2400.00")                  # 20% of 12,000, before any bill
     api.put("/api/settings/split-order", json={"order": "bills_first"})
     v = api.get(f"/api/months/{m['id']}/income").json()
-    assert "core_saving" not in kinds(v["arrivals"][0])
+    assert "savings" not in kinds(v["arrivals"][0])      # the bills took it all
 
 
 def test_a_lower_actual_frees_its_cash_to_free_to_spend(api):

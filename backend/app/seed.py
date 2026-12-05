@@ -73,9 +73,6 @@ STARTER = Starter(
                 ("Bills", FIX, E, 0, "Electricity, water, internet", "expense"),
                 ("Family support", VAR, F, 0, "", "expense"),
             ]),
-            ("Savings", [
-                ("Core saving", FIX, E, 0, "A fixed amount saved every month. Change or remove it.", "saving"),
-            ]),
         ]),
     },
     income_sources=[
@@ -86,7 +83,7 @@ STARTER = Starter(
         ("Family", "M-Pesa"),
         ("Me – Bank", "Bank transfer"),  # money moved to your own account at home
     ],
-    usual_recipient={"Home": "Family", "Savings": "Me – Bank"},
+    usual_recipient={"Home": "Family"},
 )
 
 
