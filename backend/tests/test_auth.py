@@ -10,7 +10,7 @@ from app.db import LEGACY_DB, engine_for, migrate
 from app.main import app
 
 DATA_ROUTES = ["/api/meta", "/api/months", "/api/goals", "/api/debts", "/api/history", "/api/recipients",
-               "/api/income-sources", "/api/settings/split-order", "/api/admin/accounts"]
+               "/api/income-sources", "/api/admin/accounts"]
 ME = {"username": "tester", "password": "test-password"}
 
 
@@ -125,12 +125,12 @@ def test_a_new_account_starts_clean(real_files, monkeypatch):
     monkeypatch.setattr("app.seed.STARTER", REAL_STARTER)
     amina = _signed_up("amina")
 
-    # a short plan with nothing budgeted yet, and one core saving line to fill in
+    # a short plan with nothing budgeted yet; savings are the percentage of each payment, not a line
     month_id = amina.get("/api/months").json()[0]["id"]
     month = amina.get(f"/api/months/{month_id}").json()
     assert 0 < len(month["lines"]) < 15
     assert all(Decimal(l["planned"]) == 0 for l in month["lines"])
-    assert [l["name"] for l in month["lines"] if l["is_core"]] == ["Core saving"]
+    assert [l["name"] for l in month["lines"] if l["is_core"] or l["kind"] == "saving"] == []
 
     # no projects, no debts, and nothing expected from the income sources
     assert amina.get("/api/goals").json()["goals"] == []

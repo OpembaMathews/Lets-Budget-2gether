@@ -10,17 +10,19 @@ import Income from './Income'
 import Login from './Login'
 import MonthPlan from './MonthPlan'
 import Review from './Review'
+import Savings from './Savings'
 import Sends from './Sends'
 import Settings from './Settings'
 import Setup from './Setup'
 import { Button, ErrorBanner, Select } from './ui'
 
-type Page = 'dashboard' | 'plan' | 'income' | 'sends' | 'goals' | 'debts' | 'review' | 'history' | 'settings'
+type Page = 'dashboard' | 'plan' | 'income' | 'savings' | 'sends' | 'goals' | 'debts' | 'review' | 'history' | 'settings'
 
 const PAGES: [Page, string][] = [
   ['dashboard', 'Dashboard'],
   ['plan', 'Month plan'],
   ['income', 'Income'],
+  ['savings', 'Savings'],
   ['sends', 'Kenya sends'],
   ['goals', 'Projects & goals'],
   ['debts', 'Debts'],
@@ -75,6 +77,12 @@ function SignedInApp(props: { user: SignedInUser; onSignOut: () => Promise<void>
   const [creating, setCreating] = useState(false)
   // On a phone the list of screens is folded away behind a Menu button.
   const [menuOpen, setMenuOpen] = useState(false)
+  // On a wide screen the side menu stays in place while the page scrolls, and can be folded to a slim strip.
+  const [folded, setFolded] = useState(() => localStorage.getItem('side-menu-folded') === '1')
+  const fold = (next: boolean) => {
+    setFolded(next)
+    localStorage.setItem('side-menu-folded', next ? '1' : '0')
+  }
   // Amounts can be hidden when other people can see the screen. The choice is remembered on this device.
   const [hidden, setHidden] = useState(() => localStorage.getItem('hide-amounts') === '1')
   setAmountsHidden(hidden)
@@ -109,13 +117,23 @@ function SignedInApp(props: { user: SignedInUser; onSignOut: () => Promise<void>
 
   return (
     <div className="flex min-h-full flex-col lg:flex-row">
-      <aside className="sticky top-0 z-10 flex shrink-0 flex-col bg-brand-900 text-white lg:static lg:min-h-screen lg:w-60">
-        <div className="flex items-center justify-between gap-3 border-b border-brand-800 px-4 py-2.5 lg:px-5 lg:py-5">
+      <aside
+        className={
+          'sticky top-0 z-10 flex shrink-0 flex-col bg-brand-900 text-white transition-[width] lg:h-screen lg:overflow-y-auto ' +
+          (folded ? 'lg:w-16' : 'lg:w-60')
+        }
+      >
+        <div
+          className={
+            'flex items-center justify-between gap-3 border-b border-brand-800 px-4 py-2.5 lg:py-5 ' +
+            (folded ? 'lg:flex-col lg:px-2' : 'lg:px-5')
+          }
+        >
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-leaf text-lg font-black text-brand-950">
               2
             </span>
-            <div>
+            <div className={folded ? 'lg:hidden' : ''}>
               <p className="text-lg font-bold leading-tight">Budget 2gether</p>
               <p className="hidden text-xs text-brand-300 lg:block">Plan · Save first · Review</p>
             </div>
@@ -130,8 +148,24 @@ function SignedInApp(props: { user: SignedInUser; onSignOut: () => Promise<void>
             {menuOpen ? 'Close' : pages.find(([key]) => key === page)?.[1]}
             <span aria-hidden className="text-base leading-none">{menuOpen ? '✕' : '☰'}</span>
           </button>
+          <button
+            type="button"
+            aria-label={folded ? 'Show the menu' : 'Hide the menu'}
+            title={folded ? 'Show the menu' : 'Hide the menu'}
+            aria-expanded={!folded}
+            onClick={() => fold(!folded)}
+            className="hidden rounded-lg px-2 py-1.5 text-lg leading-none text-brand-300 transition hover:bg-brand-800 hover:text-white lg:block"
+          >
+            {folded ? '☰' : '«'}
+          </button>
         </div>
-        <nav className={(menuOpen ? 'flex' : 'hidden') + ' max-h-[calc(100dvh-58px)] flex-col gap-1 overflow-y-auto p-3 lg:flex lg:max-h-none'}>
+        <nav
+          className={
+            (menuOpen ? 'flex' : 'hidden') +
+            ' max-h-[calc(100dvh-58px)] flex-col gap-1 overflow-y-auto p-3 lg:max-h-none ' +
+            (folded ? 'lg:hidden' : 'lg:flex')
+          }
+        >
           {pages.map(([key, label]) => (
             <NavItem
               key={key}
@@ -164,7 +198,9 @@ function SignedInApp(props: { user: SignedInUser; onSignOut: () => Promise<void>
             Sign out <span className="font-normal">({props.user.username})</span>
           </button>
         </nav>
-        <p className="mt-auto hidden px-5 py-4 text-xs text-brand-300/80 lg:block">Your data stays on this computer.</p>
+        <p className={'mt-auto hidden px-5 py-4 text-xs text-brand-300/80 ' + (folded ? '' : 'lg:block')}>
+          Your data stays on this computer.
+        </p>
       </aside>
 
       <main className="min-w-0 flex-1 px-4 py-6 lg:px-8">
@@ -195,9 +231,16 @@ function SignedInApp(props: { user: SignedInUser; onSignOut: () => Promise<void>
                 <MonthPlan monthId={monthId} meta={meta.data} onError={setError} />
               )}
               {page === 'dashboard' && meta.data && month && (
-                <Dashboard month={month} meta={meta.data} onError={setError} onAddIncome={() => setPage('income')} />
+                <Dashboard
+                  month={month}
+                  meta={meta.data}
+                  onError={setError}
+                  onAddIncome={() => setPage('income')}
+                  onOpenSavings={() => setPage('savings')}
+                />
               )}
               {page === 'income' && month && <Income month={month} onError={setError} />}
+              {page === 'savings' && month && <Savings month={month} onError={setError} />}
               {page === 'sends' && month && <Sends month={month} onError={setError} />}
               {page === 'goals' && month && meta.data && <Goals month={month} meta={meta.data} onError={setError} />}
               {page === 'debts' && month && meta.data && <Debts month={month} meta={meta.data} onError={setError} />}

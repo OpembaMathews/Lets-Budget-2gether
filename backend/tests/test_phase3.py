@@ -45,17 +45,13 @@ def send(api, who, amount, purposes, day="2026-11-06", **extra):
 def test_kenya_view_shows_only_kes_sections_with_usual_recipients(api):
     v = view(api)
     names = [g["name"] for g in v["groups"]]
-    assert names == ["Household", "Utilities & Giving", "Parents", "School", "Savings", "My Savings"]
+    assert names == ["Household", "Utilities & Giving", "Parents", "School", "Savings"]
     assert all(g["location_name"] == "Kenya" for g in v["groups"])
-    assert v["totals"]["planned"] == "42100.00"
+    assert v["totals"]["planned"] == "36100.00"
     # no income yet, so nothing is ready to send; the whole budget is waiting
     assert v["totals"]["to_send"] == "0.00"
-    assert v["totals"]["remaining"] == v["totals"]["waiting"] == "42100.00"
+    assert v["totals"]["remaining"] == v["totals"]["waiting"] == "36100.00"
     assert group(api, "Parents")["usual_recipient_id"] == recipient(api, "Parent")
-    # the core saving has a section of its own that goes to the user's own account
-    my = group(api, "My Savings")
-    assert my["usual_recipient_id"] == recipient(api, "Me – Bank")
-    assert [l["name"] for l in my["lines"]] == ["Core saving"] and my["lines"][0]["is_core"]
     assert group(api, "Savings")["usual_recipient_id"] == recipient(api, "Partner")
 
 

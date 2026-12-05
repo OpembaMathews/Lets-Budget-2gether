@@ -5,6 +5,7 @@ import { api, fmt, money } from './api'
 import { ccy } from './api'
 import type { Arrival, IncomeView, MonthSummary, Slice, SourceRow } from './api'
 import { monthLabel } from './api'
+import { BillChecklist } from './BillChecklist'
 import { useRun } from './hooks'
 import type { Run } from './hooks'
 import { Button, Card, EditBox, PhoneLabel, Select } from './ui'
@@ -383,9 +384,10 @@ function RecordPayment(props: { view: IncomeView; month: MonthSummary; run: Run;
 const SECTIONS: { key: string; title: string; hint: string }[] = [
   { key: 'essential', title: 'Essential bills', hint: 'KE and TW bills that must be covered.' },
   { key: 'flexible', title: 'Flexible bills', hint: 'Paid after the essentials.' },
-  { key: 'core_saving', title: 'Core saving', hint: 'Your fixed monthly saving.' },
-  { key: 'savings', title: 'Extra savings', hint: "From this source's saving rule." },
-  { key: 'project', title: 'Projects', hint: 'In your project priority order.' },
+  { key: 'savings', title: 'Savings', hint: "Your savings plan: this source's percentage, taken first." },
+  { key: 'core_saving', title: 'Core saving', hint: 'The fixed saving of earlier months.' },
+  { key: 'project', title: 'Projects', hint: 'Paid from the main wallet, in your project priority order.' },
+  { key: 'leftover', title: 'Left over', hint: 'Saved or given to a project, as chosen on the Savings page.' },
 ]
 
 function SplitPanel(props: { arrival: Arrival; view: IncomeView; run: Run; onClose: () => void; locked: boolean }) {
@@ -416,6 +418,7 @@ function SplitPanel(props: { arrival: Arrival; view: IncomeView; run: Run; onClo
         </div>
         <p className="text-sm text-brand-100">Received {arrival.received_date}</p>
       </div>
+      <BillChecklist arrival={arrival} view={view} run={run} locked={locked} />
 
       {[...SECTIONS]
         // show the parts in the order this payment was shared out
@@ -507,7 +510,7 @@ function ConfirmedRow(props: { arrival: Arrival; locked: boolean; run: Run; isOp
   const { arrival: a, locked, run, isOpen, onToggle } = props
   const cur = a.currency_code
   const sum = (test: (s: Slice) => boolean) => a.allocations.filter(test).reduce((t, s) => t + Number(s.amount), 0)
-  const saved = sum((s) => s.kind === 'core_saving' || s.kind === 'savings' || s.kind === 'project')
+  const saved = sum((s) => s.kind === 'core_saving' || s.kind === 'savings' || s.kind === 'project' || s.kind === 'leftover')
   const here = sum((s) => (s.kind === 'essential' || s.kind === 'flexible') && s.line_currency === cur)
   const away = sum((s) => (s.kind === 'essential' || s.kind === 'flexible') && s.line_currency !== cur)
   const free = sum((s) => s.kind === 'free')
@@ -534,7 +537,7 @@ function ConfirmedRow(props: { arrival: Arrival; locked: boolean; run: Run; isOp
           className={'ml-1 rounded-md px-2 py-1 text-sm ' + (isOpen ? 'bg-brand-100 text-brand-900' : 'text-brand-700 hover:bg-brand-50')}
           onClick={onToggle}
         >
-          {isOpen ? 'Hide split' : locked ? 'See split' : 'Adjust split'}
+          {isOpen ? 'Close' : locked ? 'See bills and split' : 'Bills and split'}
         </button>
         {!locked && (
           <button

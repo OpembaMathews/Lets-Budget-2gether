@@ -55,6 +55,7 @@ class GroupPatch(BaseModel):
     location_id: int | None = None
     sort_order: int | None = None
     usual_recipient_id: int | None = None
+    paid_by_source_id: int | None = None
 
 
 class GroupOut(ORM):
@@ -63,6 +64,9 @@ class GroupOut(ORM):
     location_id: int
     sort_order: int
     usual_recipient_id: int | None = None
+    paid_by_source_id: int | None = None
+    is_chama: bool = False
+    is_project: bool = False
 
 
 class LocationIn(BaseModel):
@@ -106,6 +110,7 @@ class LineIn(BaseModel):
     note: str | None = None
     goal_id: int | None = None
     debt_id: int | None = None
+    paid_by_source_id: int | None = None
 
 
 class LinePatch(BaseModel):
@@ -124,6 +129,8 @@ class LinePatch(BaseModel):
     goal_id: int | None = None
     recipient_id: int | None = None
     debt_id: int | None = None
+    # The income that pays this line; null follows its section
+    paid_by_source_id: int | None = None
     # Typed over the automatic actual. Sending null goes back to the automatic figure.
     actual: Decimal | None = Field(default=None, ge=0)
     # Required when the core saving is reduced.
@@ -148,6 +155,8 @@ class LineOut(ORM):
     goal_id: int | None = None
     recipient_id: int | None = None
     debt_id: int | None = None
+    chama_id: int | None = None
+    paid_by_source_id: int | None = None
     note: str | None
     sort_order: int
 

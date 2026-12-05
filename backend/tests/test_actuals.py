@@ -50,19 +50,19 @@ def test_payment_in_the_same_currency_counts_as_actual_straight_away(api):
 
 
 def test_money_for_kenya_counts_once_it_is_sent(api):
-    start_and_pay(api, "Part-time job", "30000")  # enough to cover the bills and reach the core saving
+    start_and_pay(api, "Part-time job", "30000")  # enough to cover the bills
     m = month(api)
-    core = actual(m, "Core saving")
+    fees = actual(m, "School Fees")
     # set aside from NTD income, but not sent yet, so not actual yet
-    assert core["actual"] == "0.00"
-    assert core["set_aside_to_send"] == "6000.00"
+    assert fees["actual"] == "0.00"
+    assert fees["set_aside_to_send"] == "2500.00"
 
     recipients = {r["name"]: r["id"] for r in api.get("/api/recipients").json()}
     api.post(f"/api/months/{m['id']}/sends", json={
-        "sent_date": "2026-11-06", "recipient_id": recipients["Me – Bank"], "amount_kes": "6000",
-        "purposes": [{"budget_line_id": line(m, "Core saving")["id"], "amount": "6000"}]})
-    core = actual(month(api), "Core saving")
-    assert core["actual"] == "6000.00" and core["left"] == "0.00" and core["set_aside_to_send"] == "0.00"
+        "sent_date": "2026-11-06", "recipient_id": recipients["School"], "amount_kes": "2500",
+        "purposes": [{"budget_line_id": line(m, "School Fees")["id"], "amount": "2500"}]})
+    fees = actual(month(api), "School Fees")
+    assert fees["actual"] == "2500.00" and fees["left"] == "0.00" and fees["set_aside_to_send"] == "0.00"
 
 
 def test_sending_more_than_the_budget_shows_as_over(api):

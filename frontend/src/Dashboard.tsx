@@ -50,8 +50,9 @@ export default function Dashboard(props: {
   meta: Meta
   onError: (m: string | null) => void
   onAddIncome: () => void
+  onOpenSavings: () => void
 }) {
-  const { month, meta, onError, onAddIncome } = props
+  const { month, meta, onError, onAddIncome, onOpenSavings } = props
   const run = useRun(onError)
   const query = useQuery({ queryKey: ['income', month.id], queryFn: () => api.income(month.id) })
   const debts = useQuery({ queryKey: ['debts', month.id], queryFn: () => api.debts(month.id) })
@@ -107,7 +108,12 @@ export default function Dashboard(props: {
               <strong className={coreDone ? 'text-leaf' : 'text-amber-300'}>{coreDone ? 'taken ✓' : 'not yet taken'}</strong>
             </p>
           ) : (
-            <p className="mt-1 text-sm text-brand-100">Saved through your automatic percentage from each payment</p>
+            <p className="mt-1 text-sm text-brand-100">
+              The percentage of each payment, taken first.{' '}
+              <button type="button" className="font-semibold text-white underline" onClick={onOpenSavings}>
+                Savings wallet
+              </button>
+            </p>
           )}
         </div>
 
@@ -126,6 +132,11 @@ export default function Dashboard(props: {
           <Big>{nothing(s.free) ? '–' : money(s.free.NTD, 'NTD')}</Big>
           {!nothing(s.free) && <Small>≈ {money(s.free.KES, 'KES')}</Small>}
           <Small>Left after savings and bills from payments so far</Small>
+          {!nothing(s.free) && (
+            <button type="button" className="mt-1 text-sm font-semibold text-brand-700 hover:underline" onClick={onOpenSavings}>
+              Save it or give it to a project →
+            </button>
+          )}
         </Card>
       </div>
 

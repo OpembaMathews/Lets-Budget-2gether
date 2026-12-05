@@ -74,16 +74,16 @@ def test_totals_come_from_lines_only(db):
 
     native = _expected_native()
     # Totals come only from the lines, never from stored subtotals.
-    assert native["KES"] == D("42100")
+    assert native["KES"] == D("36100")
     assert native["NTD"] == D("9700")
-    assert totals["grand"]["native"] == {"KES": D("42100.00"), "NTD": D("9700.00")}
-    assert totals["grand"]["KES"] == D("42100") + D("9700") * D("4.0")
+    assert totals["grand"]["native"] == {"KES": D("36100.00"), "NTD": D("9700.00")}
+    assert totals["grand"]["KES"] == D("36100") + D("9700") * D("4.0")
     # group totals add up to the grand total, with nothing counted twice
     assert sum(g["KES"] for g in totals["groups"].values()) == totals["grand"]["KES"]
     assert sum(l["KES"] for l in totals["locations"].values()) == totals["grand"]["KES"]
     assert (totals["priority"]["essential"]["KES"] + totals["priority"]["flexible"]["KES"]
             == totals["grand"]["KES"])
-    assert totals["kind"]["saving"]["native"] == {"KES": D("9000.00")}
+    assert totals["kind"]["saving"]["native"] == {"KES": D("3000.00")}
 
 
 # ---- copy-forward -----------------------------------------------------------
@@ -133,8 +133,8 @@ def test_api_month_detail_and_meta(client):
     assert {c["code"] for c in meta["currencies"]} == {"KES", "NTD"}
     month = _first_month(client)
     detail = client.get(f"/api/months/{month['id']}").json()
-    assert len(detail["lines"]) == 31
-    assert detail["totals"]["grand"]["native"] == {"KES": "42100.00", "NTD": "9700.00"}
+    assert len(detail["lines"]) == 30
+    assert detail["totals"]["grand"]["native"] == {"KES": "36100.00", "NTD": "9700.00"}
 
 
 def test_api_create_next_month_copies_and_blocks_duplicates(client):
@@ -144,7 +144,7 @@ def test_api_create_next_month_copies_and_blocks_duplicates(client):
     assert created.status_code == 201
     body = created.json()
     assert body["copied_from"]
-    assert len(body["lines"]) == 31
+    assert len(body["lines"]) == 30
     assert body["totals"]["needs_review"] == sum(1 for l in body["lines"] if l["line_type"] == "variable")
     assert client.post("/api/months", json={"year": year, "month": number}).status_code == 409
 
