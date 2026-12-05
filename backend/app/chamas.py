@@ -4,8 +4,9 @@ Each round every member pays the same contribution to the treasurer, and one mem
 it all: members take turns in their order. My payout is the contribution times the number of
 members (I pay my own share too). When I receive it, it can go straight into a project.
 
-A chama row is one cycle. Starting the next cycle copies it, so members and amounts can be
-changed before it begins.
+Members are just counted, not named: one round per member, and I note which round is mine.
+A chama row is one cycle. Starting the next cycle copies it, so the number of members, my turn
+and the amount can be changed before it begins.
 """
 from calendar import monthrange
 from datetime import date, timedelta
@@ -18,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from .auth import get_db
-from .models import Chama, ChamaMember, ChamaPayment, Currency, Goal, GoalEntry, Month
+from .models import Chama, ChamaPayment, Currency, Goal, GoalEntry, Month
 from .services import convert
 from .split import jsonify
 
@@ -28,18 +29,14 @@ Frequency = Literal["weekly", "every_2_weeks", "monthly"]
 ZERO = Decimal("0.00")
 
 
-class MemberIn(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    is_me: bool = False
-
-
 class ChamaIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     currency_code: str
     contribution: Decimal = Field(gt=0)
     frequency: Frequency = "monthly"
     start_date: date
-    members: list[MemberIn]
+    member_count: int = Field(ge=2, le=500)
+    my_turn: int = Field(ge=1, le=500)
     payout_goal_id: int | None = None
     note: str | None = None
 
@@ -50,13 +47,11 @@ class ChamaPatch(BaseModel):
     contribution: Decimal | None = Field(default=None, gt=0)
     frequency: Frequency | None = None
     start_date: date | None = None
+    member_count: int | None = Field(default=None, ge=2, le=500)
+    my_turn: int | None = Field(default=None, ge=1, le=500)
     payout_goal_id: int | None = None
     finished: bool | None = None
     note: str | None = None
-
-
-class MembersIn(BaseModel):
-    members: list[MemberIn]
 
 
 class PaidIn(BaseModel):
@@ -87,22 +82,16 @@ def round_date(start: date, frequency: str, n: int) -> date:
 
 
 def _payout_amount(chama: Chama) -> Decimal:
-    return chama.contribution * len(chama.members)
-
-
-def _my_round(chama: Chama) -> int | None:
-    return next((m.position for m in chama.members if m.is_me), None)
+    return chama.contribution * chama.member_count
 
 
 def _row(chama: Chama, goals: dict[int, Goal], month: Month | None) -> dict:
     paid = {p.round: p.paid_on for p in chama.payments}
-    rounds = []
-    for m in chama.members:
-        rounds.append({
-            "round": m.position, "date": round_date(chama.start_date, chama.frequency, m.position),
-            "receiver": m.name, "is_me": m.is_me, "paid": m.position in paid, "paid_on": paid.get(m.position),
-        })
-    mine = _my_round(chama)
+    rounds = [{
+        "round": n, "date": round_date(chama.start_date, chama.frequency, n),
+        "is_me": n == chama.my_turn, "paid": n in paid, "paid_on": paid.get(n),
+    } for n in range(1, chama.member_count + 1)]
+    mine = chama.my_turn
     next_due = next((r for r in rounds if not r["paid"]), None)
     in_month = [r for r in rounds if month and (r["date"].year, r["date"].month) == (month.year, month.month)]
     goal = goals.get(chama.payout_goal_id) if chama.payout_goal_id else None
@@ -110,7 +99,7 @@ def _row(chama: Chama, goals: dict[int, Goal], month: Month | None) -> dict:
         "id": chama.id, "name": chama.name, "cycle": chama.cycle, "currency_code": chama.currency_code,
         "contribution": chama.contribution, "frequency": chama.frequency, "start_date": chama.start_date,
         "finished": chama.finished, "note": chama.note,
-        "members": [{"id": m.id, "name": m.name, "position": m.position, "is_me": m.is_me} for m in chama.members],
+        "member_count": chama.member_count, "my_turn": chama.my_turn,
         "rounds": rounds,
         "end_date": rounds[-1]["date"] if rounds else None,
         "paid_count": len(paid),
@@ -124,7 +113,7 @@ def _row(chama: Chama, goals: dict[int, Goal], month: Month | None) -> dict:
         "payout": {
             "amount": _payout_amount(chama),
             "round": mine,
-            "date": round_date(chama.start_date, chama.frequency, mine) if mine else None,
+            "date": round_date(chama.start_date, chama.frequency, mine),
             "received": chama.received_on is not None,
             "received_on": chama.received_on,
             "goal_id": goal.id if goal else None,
@@ -139,7 +128,7 @@ def chamas_view(db: Session, month_id: int | None = None) -> dict:
     if month is None:
         month = db.scalars(select(Month).order_by(Month.year.desc(), Month.month.desc())).first()
     chamas = db.scalars(
-        select(Chama).options(selectinload(Chama.members), selectinload(Chama.payments))
+        select(Chama).options(selectinload(Chama.payments))
         .order_by(Chama.finished, Chama.start_date, Chama.id)
     ).all()
     goals = {g.id: g for g in db.scalars(select(Goal))}
@@ -165,22 +154,11 @@ def _check_goal(db: Session, goal_id: int | None) -> None:
         raise HTTPException(404, "Project not found")
 
 
-def _set_members(chama: Chama, members: list[MemberIn]) -> None:
-    names = [m.name.strip() for m in members if m.name.strip()]
-    if len(names) < 2:
-        raise HTTPException(422, "A chama needs at least two members")
-    if sum(1 for m in members if m.is_me) != 1:
-        raise HTTPException(422, "Mark exactly one member as you")
-    if chama.received_on is not None:
-        raise HTTPException(409, "Your payout is marked received. Undo that before changing the members.")
-    chama.members.clear()
-    position = 0
-    for m in members:
-        if m.name.strip():
-            position += 1
-            chama.members.append(ChamaMember(name=m.name.strip(), position=position, is_me=m.is_me))
-    # rounds past the new member count no longer exist
-    chama.payments[:] = [p for p in chama.payments if p.round <= position]
+def _check_turn(chama: Chama) -> None:
+    if not 1 <= chama.my_turn <= chama.member_count:
+        raise HTTPException(422, f"Your turn must be a round from 1 to {chama.member_count}")
+    # rounds past the member count no longer exist
+    chama.payments[:] = [p for p in chama.payments if p.round <= chama.member_count]
 
 
 def _rate(db: Session) -> Decimal:
@@ -209,9 +187,9 @@ def create_chama(body: ChamaIn, month_id: int | None = None, db: Session = Depen
     _check_currency(db, body.currency_code)
     _check_goal(db, body.payout_goal_id)
     chama = Chama(name=body.name.strip(), currency_code=body.currency_code, contribution=body.contribution,
-                  frequency=body.frequency, start_date=body.start_date, payout_goal_id=body.payout_goal_id,
-                  note=body.note)
-    _set_members(chama, body.members)
+                  frequency=body.frequency, start_date=body.start_date, member_count=body.member_count,
+                  my_turn=body.my_turn, payout_goal_id=body.payout_goal_id, note=body.note)
+    _check_turn(chama)
     db.add(chama)
     db.commit()
     return chamas_view(db, month_id)
@@ -227,19 +205,13 @@ def update_chama(chama_id: int, body: ChamaPatch, month_id: int | None = None, d
         _check_goal(db, data["payout_goal_id"])
         if chama.received_on is not None and data["payout_goal_id"] != chama.payout_goal_id:
             raise HTTPException(409, "Your payout is marked received. Undo that before choosing another project.")
-    if chama.received_on is not None and {"contribution", "currency_code"} & {k for k, v in data.items() if v is not None}:
-        raise HTTPException(409, "Your payout is marked received. Undo that before changing the amount.")
+    changes_payout = {"contribution", "currency_code", "member_count", "my_turn"}
+    if chama.received_on is not None and changes_payout & {k for k, v in data.items() if v is not None}:
+        raise HTTPException(409, "Your payout is marked received. Undo that before changing the amount, members or turn.")
     for key, value in data.items():
         if value is not None or key in ("payout_goal_id", "note"):
             setattr(chama, key, value)
-    db.commit()
-    return chamas_view(db, month_id)
-
-
-@router.put("/chamas/{chama_id}/members")
-def set_members(chama_id: int, body: MembersIn, month_id: int | None = None, db: Session = Depends(get_db)):
-    chama = _chama(db, chama_id)
-    _set_members(chama, body.members)
+    _check_turn(chama)
     db.commit()
     return chamas_view(db, month_id)
 
@@ -249,7 +221,7 @@ def set_round_paid(chama_id: int, round_no: int, body: PaidIn, month_id: int | N
                    db: Session = Depends(get_db)):
     """Mark my contribution for one round as paid to the treasurer, or not."""
     chama = _chama(db, chama_id)
-    if not 1 <= round_no <= len(chama.members):
+    if not 1 <= round_no <= chama.member_count:
         raise HTTPException(404, "No such round")
     existing = next((p for p in chama.payments if p.round == round_no), None)
     if body.paid and existing is None:
@@ -284,15 +256,13 @@ def set_payout_received(chama_id: int, body: ReceivedIn, month_id: int | None = 
 
 @router.post("/chamas/{chama_id}/next-cycle", status_code=201)
 def next_cycle(chama_id: int, body: NextCycleIn, month_id: int | None = None, db: Session = Depends(get_db)):
-    """Finish this cycle and start the next one with the same members and amount, to change as needed."""
+    """Finish this cycle and start the next one with the same members, turn and amount, to change as needed."""
     chama = _chama(db, chama_id)
-    n = len(chama.members)
-    start = body.start_date or round_date(chama.start_date, chama.frequency, n + 1)
+    start = body.start_date or round_date(chama.start_date, chama.frequency, chama.member_count + 1)
     nxt = Chama(name=chama.name, cycle=chama.cycle + 1, currency_code=chama.currency_code,
                 contribution=chama.contribution, frequency=chama.frequency, start_date=start,
+                member_count=chama.member_count, my_turn=chama.my_turn,
                 payout_goal_id=chama.payout_goal_id, note=chama.note)
-    for m in chama.members:
-        nxt.members.append(ChamaMember(name=m.name, position=m.position, is_me=m.is_me))
     chama.finished = True
     db.add(nxt)
     db.commit()

@@ -33,7 +33,7 @@ def new_chama(api, **extra):
     body = {
         "name": "Taiwan merry-go-round", "currency_code": "NTD", "contribution": "2500",
         "frequency": "monthly", "start_date": "2027-01-10",
-        "members": [{"name": "Amina"}, {"name": "Brian"}, {"name": "Me", "is_me": True}, {"name": "Chen"}],
+        "member_count": 4, "my_turn": 3,
     }
     body.update(extra)
     r = api.post("/api/chamas", json=body)
@@ -52,7 +52,7 @@ def test_my_payout_is_everyones_contribution_on_my_turn(api):
     c = new_chama(api)
     assert c["payout"]["amount"] == "10000.00"            # 4 members x 2,500, my own share included
     assert c["payout"]["round"] == 3 and c["payout"]["date"] == "2027-03-10"
-    assert [r["receiver"] for r in c["rounds"]] == ["Amina", "Brian", "Me", "Chen"]
+    assert [r["is_me"] for r in c["rounds"]] == [False, False, True, False]
     assert c["end_date"] == "2027-04-10"
     assert c["next_due"]["round"] == 1 and c["paid_in"] == "0.00"
 
@@ -75,17 +75,29 @@ def test_payout_goes_into_the_chosen_project_and_can_be_undone(api):
     assert c["payout"]["received"] is True and c["payout"]["goal_name"] == "Business equipment"
     rate = D(month(api)["fx_rate_ntd_kes"])
     assert D(goal(api, "Business equipment")["funded"]) == before + D("10000") * rate   # NTD turned into KES
-    # changing the members or the project is blocked until the payout is undone
-    assert api.put(f"/api/chamas/{c['id']}/members", json={"members": [{"name": "A"}, {"name": "Me", "is_me": True}]}).status_code == 409
+    # changing the members, turn, amount or project is blocked until the payout is undone
+    assert api.patch(f"/api/chamas/{c['id']}", json={"member_count": 5}).status_code == 409
+    assert api.patch(f"/api/chamas/{c['id']}", json={"payout_goal_id": None}).status_code == 409
     c = api.put(f"/api/chamas/{c['id']}/payout", json={"received": False}).json()["chamas"][0]
     assert c["payout"]["received"] is False
     assert D(goal(api, "Business equipment")["funded"]) == before
 
 
-def test_members_need_me_once_and_at_least_two(api):
+def test_at_least_two_members_and_my_turn_is_one_of_the_rounds(api):
     base = {"name": "X", "currency_code": "NTD", "contribution": "100", "start_date": "2027-01-01"}
-    assert api.post("/api/chamas", json={**base, "members": [{"name": "A"}, {"name": "B"}]}).status_code == 422
-    assert api.post("/api/chamas", json={**base, "members": [{"name": "Me", "is_me": True}]}).status_code == 422
+    assert api.post("/api/chamas", json={**base, "member_count": 1, "my_turn": 1}).status_code == 422
+    assert api.post("/api/chamas", json={**base, "member_count": 4, "my_turn": 5}).status_code == 422
+    c = new_chama(api)
+    assert api.patch(f"/api/chamas/{c['id']}", json={"my_turn": 9}).status_code == 422
+    # fewer members drops the paid marks for rounds that no longer exist
+    api.put(f"/api/chamas/{c['id']}/rounds/4", json={"paid": True})
+    c = api.patch(f"/api/chamas/{c['id']}", json={"member_count": 3}).json()["chamas"][0]
+    assert c["paid_count"] == 0 and len(c["rounds"]) == 3 and c["payout"]["amount"] == "7500.00"
+
+
+def test_a_big_group(api):
+    c = new_chama(api, member_count=30, my_turn=12, frequency="weekly")
+    assert len(c["rounds"]) == 30 and c["payout"]["amount"] == "75000.00" and c["payout"]["round"] == 12
 
 
 def test_next_cycle_copies_and_starts_after_the_last_round(api):
@@ -95,11 +107,10 @@ def test_next_cycle_copies_and_starts_after_the_last_round(api):
     nxt = next(x for x in v["chamas"] if x["id"] != c["id"])
     assert old["finished"] is True and nxt["finished"] is False
     assert nxt["cycle"] == 2 and nxt["start_date"] == "2027-02-07"   # 4 weekly rounds from 10 Jan, then the next week
-    assert [m["name"] for m in nxt["members"]] == ["Amina", "Brian", "Me", "Chen"]
+    assert nxt["member_count"] == 4 and nxt["my_turn"] == 3
     assert nxt["paid_count"] == 0 and nxt["payout"]["received"] is False
-    # members can change for the new cycle
-    nxt = api.put(f"/api/chamas/{nxt['id']}/members", json={"members": [
-        {"name": "Me", "is_me": True}, {"name": "Brian"}, {"name": "Chen"}]}).json()["chamas"]
+    # members and turn can change for the new cycle
+    nxt = api.patch(f"/api/chamas/{nxt['id']}", json={"member_count": 3, "my_turn": 1}).json()["chamas"]
     nxt = next(x for x in nxt if x["cycle"] == 2)
     assert nxt["payout"]["amount"] == "7500.00" and nxt["payout"]["round"] == 1
 

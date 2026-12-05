@@ -2,7 +2,7 @@
 Phase 2: income_source, split_rule, expected_income, income_arrival, allocation.
 Phase 3: recipient, send, send_purpose.
 Projects and goals: goal, goal_item, goal_entry.
-Chamas (merry-go-rounds): chama, chama_member, chama_payment."""
+Chamas (merry-go-rounds): chama, chama_payment."""
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -454,6 +454,8 @@ class Chama(Base):
     contribution: Mapped[Decimal] = mapped_column(Money)  # what each member pays each round
     frequency: Mapped[str] = mapped_column(String(16), default="monthly")
     start_date: Mapped[date] = mapped_column(Date)  # the first round
+    member_count: Mapped[int] = mapped_column(Integer)  # one round per member
+    my_turn: Mapped[int] = mapped_column(Integer)  # the round in which I receive
     finished: Mapped[bool] = mapped_column(Boolean, default=False)
     # Where my payout goes when I receive it
     payout_goal_id: Mapped[int | None] = mapped_column(ForeignKey("goal.id", ondelete="SET NULL"), nullable=True)
@@ -462,24 +464,8 @@ class Chama(Base):
         ForeignKey("goal_entry.id", ondelete="SET NULL"), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    members: Mapped[list["ChamaMember"]] = relationship(
-        back_populates="chama", cascade="all, delete-orphan", order_by="ChamaMember.position")
     payments: Mapped[list["ChamaPayment"]] = relationship(
         back_populates="chama", cascade="all, delete-orphan", order_by="ChamaPayment.round")
-
-
-class ChamaMember(Base):
-    """A member, in turn order: position 1 receives in round 1."""
-
-    __tablename__ = "chama_member"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    chama_id: Mapped[int] = mapped_column(ForeignKey("chama.id", ondelete="CASCADE"))
-    name: Mapped[str] = mapped_column(String(80))
-    position: Mapped[int] = mapped_column(Integer)
-    is_me: Mapped[bool] = mapped_column(Boolean, default=False)
-
-    chama: Mapped[Chama] = relationship(back_populates="members")
 
 
 class ChamaPayment(Base):

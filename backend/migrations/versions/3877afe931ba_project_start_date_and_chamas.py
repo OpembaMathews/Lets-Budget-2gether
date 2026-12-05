@@ -25,6 +25,8 @@ def upgrade() -> None:
     sa.Column('contribution', app.types.Money(), nullable=False),
     sa.Column('frequency', sa.String(length=16), nullable=False),
     sa.Column('start_date', sa.Date(), nullable=False),
+    sa.Column('member_count', sa.Integer(), nullable=False),
+    sa.Column('my_turn', sa.Integer(), nullable=False),
     sa.Column('finished', sa.Boolean(), nullable=False),
     sa.Column('payout_goal_id', sa.Integer(), nullable=True),
     sa.Column('received_on', sa.Date(), nullable=True),
@@ -33,15 +35,6 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['currency_code'], ['currency.code'], ),
     sa.ForeignKeyConstraint(['payout_goal_id'], ['goal.id'], ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['received_entry_id'], ['goal_entry.id'], ondelete='SET NULL'),
-    sa.PrimaryKeyConstraint('id')
-    )
-    op.create_table('chama_member',
-    sa.Column('id', sa.Integer(), nullable=False),
-    sa.Column('chama_id', sa.Integer(), nullable=False),
-    sa.Column('name', sa.String(length=80), nullable=False),
-    sa.Column('position', sa.Integer(), nullable=False),
-    sa.Column('is_me', sa.Boolean(), nullable=False),
-    sa.ForeignKeyConstraint(['chama_id'], ['chama.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_table('chama_payment',
@@ -65,6 +58,5 @@ def downgrade() -> None:
         batch_op.drop_column('start_date')
 
     op.drop_table('chama_payment')
-    op.drop_table('chama_member')
     op.drop_table('chama')
     # ### end Alembic commands ###

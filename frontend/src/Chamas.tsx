@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, ccy, fmt, money, MONTH_NAMES } from './api'
-import type { Chama, ChamaFrequency, ChamaMemberIn, Goal, Meta, MonthSummary } from './api'
+import type { Chama, ChamaFrequency, Goal, Meta, MonthSummary } from './api'
 import type { Run } from './hooks'
 import { Button, Card, EditBox, Select } from './ui'
 
@@ -26,24 +26,10 @@ function day(iso: string | null): string {
   return `${d} ${MONTH_NAMES[m - 1].slice(0, 3)} ${y}`
 }
 
-/** Members typed one per line, in turn order; a line that says "Me" is you. */
-function parseMembers(text: string): ChamaMemberIn[] {
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((name) => ({ name, is_me: name.toLowerCase() === 'me' }))
-}
-
-function membersText(c: Chama): string {
-  return c.members.map((m) => (m.is_me ? 'Me' : m.name)).join('\n')
-}
-
-function membersProblem(members: ChamaMemberIn[]): string | null {
-  if (members.length < 2) return 'Add at least two members.'
-  const mine = members.filter((m) => m.is_me).length
-  if (mine === 0) return 'Write "Me" on the line for your own turn.'
-  if (mine > 1) return '"Me" should appear only once.'
+/** Why the member count and my turn do not fit together, if they do not. */
+function turnProblem(count: number, turn: number): string | null {
+  if (!Number.isInteger(count) || count < 2) return 'A chama needs at least 2 members.'
+  if (!Number.isInteger(turn) || turn < 1 || turn > count) return `Your turn should be a round from 1 to ${count}.`
   return null
 }
 
@@ -112,7 +98,7 @@ function ChamaCard(props: { chama: Chama; month: MonthSummary; goals: Goal[]; me
               {c.finished && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">Finished</span>}
             </div>
             <p className="num mt-0.5 text-xs text-slate-600">
-              {money(c.contribution, cur)} {FREQ_SHORT[c.frequency]} · {c.members.length} members · {day(c.start_date)} – {day(c.end_date)}
+              {money(c.contribution, cur)} {FREQ_SHORT[c.frequency]} · {c.member_count} members · {day(c.start_date)} – {day(c.end_date)}
             </p>
           </div>
           <div className="text-right">
@@ -154,7 +140,10 @@ function ChamaCard(props: { chama: Chama; month: MonthSummary; goals: Goal[]; me
                 {r.paid ? '✓' : ''}
               </span>
               <span>
-                <span className="font-semibold">{r.is_me ? 'You' : r.receiver}</span>
+                <span className="font-semibold">
+                  {r.round}
+                  {r.is_me && ' · You'}
+                </span>
                 <span className="block text-[10px] text-slate-500">{day(r.date)}</span>
               </span>
             </button>
@@ -164,7 +153,7 @@ function ChamaCard(props: { chama: Chama; month: MonthSummary; goals: Goal[]; me
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <span className="num">
             Paid {fmt(c.paid_in)} of {money(total, cur)}
-            {c.next_due && !c.finished && ` · next: ${c.next_due.is_me ? 'your' : c.next_due.receiver + "'s"} round, ${day(c.next_due.date)}`}
+            {c.next_due && !c.finished && ` · next: round ${c.next_due.round}${c.next_due.is_me ? ' (yours)' : ''}, ${day(c.next_due.date)}`}
             {Number(c.this_month.rounds) > 0 && ` · this month ${fmt(c.this_month.amount)}`}
           </span>
           <div className="flex flex-wrap items-center gap-2">
@@ -191,10 +180,7 @@ function ChamaCard(props: { chama: Chama; month: MonthSummary; goals: Goal[]; me
 
 function ChamaDetail(props: { chama: Chama; month: MonthSummary; goals: Goal[]; meta: Meta; run: Run }) {
   const { chama: c, month, goals, meta, run } = props
-  const [members, setMembers] = useState(membersText(c))
   const save = (body: Parameters<typeof api.updateChama>[2]) => run(() => api.updateChama(month.id, c.id, body))
-  const parsed = parseMembers(members)
-  const problem = membersProblem(parsed)
   const locked = c.payout.received // amounts, members and project stay as they were once the payout is in
 
   return (
@@ -223,6 +209,28 @@ function ChamaDetail(props: { chama: Chama; month: MonthSummary; goals: Goal[]; 
           <span className={label}>First round</span>
           <input aria-label="First round" type="date" className={box + ' w-full'} value={c.start_date} onChange={(e) => e.target.value && save({ start_date: e.target.value })} />
         </label>
+        <div>
+          <span className={label}>Members</span>
+          <EditBox
+            ariaLabel="Members"
+            numeric
+            disabled={locked}
+            value={String(c.member_count)}
+            onCommit={(v) => save({ member_count: Number(v) })}
+            className="border-slate-300 bg-white"
+          />
+        </div>
+        <div>
+          <span className={label}>My turn (round)</span>
+          <EditBox
+            ariaLabel="My turn"
+            numeric
+            disabled={locked}
+            value={String(c.my_turn)}
+            onCommit={(v) => save({ my_turn: Number(v) })}
+            className="border-slate-300 bg-white"
+          />
+        </div>
         <label>
           <span className={label}>Currency</span>
           <Select
@@ -247,30 +255,7 @@ function ChamaDetail(props: { chama: Chama; month: MonthSummary; goals: Goal[]; 
         </label>
       </div>
 
-      <div>
-        <span className={label}>Members, in turn order</span>
-        <textarea
-          aria-label="Members"
-          rows={Math.max(3, parsed.length + 1)}
-          disabled={locked}
-          className={box + ' w-full max-w-sm font-medium disabled:bg-slate-100'}
-          value={members}
-          onChange={(e) => setMembers(e.target.value)}
-        />
-        <p className="text-xs text-slate-500">One per line. Write "Me" for yourself.</p>
-        {problem && members !== membersText(c) && <p className="text-xs text-amber-800">{problem}</p>}
-        {members !== membersText(c) && (
-          <div className="mt-2 flex gap-2">
-            <Button disabled={problem !== null} onClick={() => void run(() => api.setChamaMembers(month.id, c.id, parsed))}>
-              Save members
-            </Button>
-            <Button variant="ghost" onClick={() => setMembers(membersText(c))}>
-              Cancel
-            </Button>
-          </div>
-        )}
-        {locked && <p className="text-xs text-slate-500">Your payout is marked received, so the amount, members and project are kept as they were.</p>}
-      </div>
+      {locked && <p className="text-xs text-slate-500">Your payout is marked received, so the amount, members, turn and project are kept as they were.</p>}
 
       <div className="flex flex-wrap justify-between gap-2">
         {!c.finished ? (
@@ -307,13 +292,12 @@ function NewChama(props: { month: MonthSummary; meta: Meta; goals: Goal[]; run: 
   const [contribution, setContribution] = useState('')
   const [frequency, setFrequency] = useState<ChamaFrequency>('monthly')
   const [start, setStart] = useState('')
-  const [members, setMembers] = useState('Me\n')
+  const [count, setCount] = useState('')
+  const [turn, setTurn] = useState('')
   const [goalId, setGoalId] = useState('')
 
-  const parsed = parseMembers(members)
-  const problem = membersProblem(parsed)
-  const myTurn = parsed.findIndex((m) => m.is_me) + 1
-  const valid = name.trim() !== '' && Number(contribution) > 0 && start !== '' && problem === null
+  const problem = count === '' || turn === '' ? null : turnProblem(Number(count), Number(turn))
+  const valid = name.trim() !== '' && Number(contribution) > 0 && start !== '' && count !== '' && turn !== '' && problem === null
 
   return (
     <Card className="border-2 border-brand-600 p-4">
@@ -362,18 +346,21 @@ function NewChama(props: { month: MonthSummary; meta: Meta; goals: Goal[]; run: 
             onChange={setGoalId}
           />
         </label>
-        <label className="col-span-2">
-          <span className={label}>Members, in turn order</span>
-          <textarea aria-label="Members" rows={Math.max(4, parsed.length + 1)} className={box + ' w-full'} value={members} onChange={(e) => setMembers(e.target.value)} />
-          <span className="text-xs text-slate-500">One per line. Write "Me" for yourself.</span>
+        <label>
+          <span className={label}>Members</span>
+          <input aria-label="Members" className={box + ' num w-full text-right'} inputMode="numeric" placeholder="4" value={count} onChange={(e) => setCount(e.target.value)} />
+        </label>
+        <label>
+          <span className={label}>My turn (round)</span>
+          <input aria-label="My turn" className={box + ' num w-full text-right'} inputMode="numeric" placeholder="3" value={turn} onChange={(e) => setTurn(e.target.value)} />
         </label>
         <div className="col-span-2 self-center text-sm text-slate-600">
           {problem ? (
             <p className="text-amber-800">{problem}</p>
-          ) : Number(contribution) > 0 ? (
+          ) : Number(contribution) > 0 && count !== '' && turn !== '' ? (
             <p>
-              Your payout: <span className="num font-semibold text-brand-900">{money(Number(contribution) * parsed.length, currency)}</span> in
-              round {myTurn} of {parsed.length}.
+              Your payout: <span className="num font-semibold text-brand-900">{money(Number(contribution) * Number(count), currency)}</span> in
+              round {turn} of {count}.
             </p>
           ) : null}
         </div>
@@ -392,7 +379,8 @@ function NewChama(props: { month: MonthSummary; meta: Meta; goals: Goal[]; run: 
                 contribution,
                 frequency,
                 start_date: start,
-                members: parsed,
+                member_count: Number(count),
+                my_turn: Number(turn),
                 payout_goal_id: goalId === '' ? null : Number(goalId),
               }),
             ).then((ok) => ok && onDone())
