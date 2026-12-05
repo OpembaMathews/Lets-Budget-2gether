@@ -15,7 +15,7 @@ from pathlib import Path
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, delete, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from .chama_plan import sync_open_months
+from .managed_lines import sync_open_months
 from .db import LEGACY_DB, data_dir, engine_for, forget_engine, migrate, open_session
 from .seed import seed_goals_if_missing, seed_if_empty, seed_income_if_missing, seed_recipients_if_missing
 

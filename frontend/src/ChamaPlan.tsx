@@ -2,27 +2,17 @@
 // essential bills. The amounts are fixed, so the block tracks rounds paid to the treasurer (ticked on
 // the chama) instead of an actual. Amounts can be shown as paid, or all in NTD or all in KES.
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
 import { api, ccy, fmt, money } from './api'
 import type { MonthDetail } from './api'
+import { ShowSwitch, useShowCurrency } from './ShowCurrency'
 import { Card } from './ui'
 
-type Show = 'own' | 'NTD' | 'KES'
-const SHOW_KEY = 'chama-plan-currency'
-const SHOW: { key: Show; label: string }[] = [
-  { key: 'own', label: 'As paid' },
-  { key: 'NTD', label: 'All in NTD' },
-  { key: 'KES', label: 'All in KES' },
-]
 const GRID = 'grid grid-cols-[minmax(140px,1fr)_90px_100px_100px_92px] items-center gap-2'
 
 export function ChamaPlan(props: { month: MonthDetail; rate: number }) {
   const { month, rate } = props
   const chamas = useQuery({ queryKey: ['chamas', month.id], queryFn: () => api.chamas(month.id) })
-  const [show, setShow] = useState<Show>(() => {
-    const saved = localStorage.getItem(SHOW_KEY)
-    return saved === 'NTD' || saved === 'KES' ? saved : 'own'
-  })
+  const { show, setShow, cur, conv } = useShowCurrency('chama-plan-currency', rate)
   const lines = month.lines.filter((l) => l.chama_id !== null).sort((a, b) => a.sort_order - b.sort_order)
   if (lines.length === 0)
     return (
@@ -31,13 +21,6 @@ export function ChamaPlan(props: { month: MonthDetail; rate: number }) {
       </Card>
     )
 
-  /** An amount in the chosen currency, at this month's rate. */
-  const conv = (amount: number, from: string): number => {
-    const to = show === 'own' ? from : show
-    if (from === to) return amount
-    return from === 'NTD' ? amount * rate : amount / rate
-  }
-  const cur = (from: string) => (show === 'own' ? from : show)
 
   // Rounds paid to the treasurer this month, from the chama itself
   const paidRounds = (chamaId: number) => {
@@ -82,26 +65,7 @@ export function ChamaPlan(props: { month: MonthDetail; rate: number }) {
         <div className="min-w-[560px]">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl bg-brand-50 px-4 py-2">
             <p className="text-xs text-slate-600">Paid from your income as essential bills, before savings.</p>
-            <div role="radiogroup" aria-label="Show amounts" className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
-              {SHOW.map((s) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  role="radio"
-                  aria-checked={show === s.key}
-                  onClick={() => {
-                    setShow(s.key)
-                    localStorage.setItem(SHOW_KEY, s.key)
-                  }}
-                  className={
-                    'rounded-md px-2.5 py-1 text-xs font-semibold transition ' +
-                    (show === s.key ? 'bg-brand-700 text-white' : 'text-brand-800 hover:bg-brand-50')
-                  }
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
+            <ShowSwitch show={show} onChange={setShow} />
           </div>
           <div className={GRID + ' border-b border-slate-200 px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500'}>
             <span>Chama</span>

@@ -78,7 +78,6 @@ def test_payout_goes_into_the_chosen_project_and_can_be_undone(api):
     assert D(goal(api, "Business equipment")["funded"]) == before + D("10000") * rate   # NTD turned into KES
     # changing the members, turn, amount or project is blocked until the payout is undone
     assert api.patch(f"/api/chamas/{c['id']}", json={"member_count": 5}).status_code == 409
-    assert api.patch(f"/api/chamas/{c['id']}", json={"payout_goal_id": None}).status_code == 409
     c = api.put(f"/api/chamas/{c['id']}/payout", json={"received": False}).json()["chamas"][0]
     assert c["payout"]["received"] is False
     assert D(goal(api, "Business equipment")["funded"]) == before
@@ -144,3 +143,18 @@ def test_project_timeframe_short_or_long_and_suggested_monthly(api):
     land = next(g for g in v["goals"] if g["name"] == "Plot of land")
     assert land["months_planned"] == 5 and land["term"] == "long"
     assert land["suggested_monthly"] == "100000.00"
+
+
+def test_a_received_payout_can_be_given_to_a_project_afterwards(api):
+    camera = api.post("/api/goals", json={"name": "Digital camera", "category": "Purchase", "currency_code": "NTD",
+                                          "target": "10000"}).json()
+    camera = next(g for g in camera["goals"] if g["name"] == "Digital camera")
+    c = new_chama(api)                                     # no project chosen
+    api.put(f"/api/chamas/{c['id']}/payout", json={"received": True, "received_on": "2026-12-05"})
+    assert goal(api, "Digital camera")["funded"] == "0.00"
+    api.patch(f"/api/chamas/{c['id']}", json={"payout_goal_id": camera["id"]})
+    assert goal(api, "Digital camera")["funded"] == "10000.00"   # it moves in once chosen
+    other = goal(api, "Laptop")
+    api.patch(f"/api/chamas/{c['id']}", json={"payout_goal_id": other["id"]})
+    assert goal(api, "Digital camera")["funded"] == "0.00"       # and moves on if changed again
+    assert D(goal(api, "Laptop")["funded"]) > 0

@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from .auth import get_db
-from .chama_plan import round_date, sync_open_months
+from .managed_lines import round_date, sync_open_months
 from .models import Chama, ChamaPayment, Currency, Goal, GoalEntry, Month
 from .services import convert
 from .split import jsonify
@@ -158,12 +158,29 @@ def _rate(db: Session) -> Decimal:
     return month.fx_rate_ntd_kes if month else Decimal("1")
 
 
-def _undo_payout(db: Session, chama: Chama) -> None:
+def _remove_payout_entry(db: Session, chama: Chama) -> None:
     if chama.received_entry_id is not None:
         entry = db.get(GoalEntry, chama.received_entry_id)
         if entry is not None:
             db.delete(entry)
     chama.received_entry_id = None
+
+
+def _give_payout(db: Session, chama: Chama) -> None:
+    """Put the received payout into the chosen project, in that project's currency."""
+    goal = db.get(Goal, chama.payout_goal_id) if chama.payout_goal_id else None
+    if goal is None or chama.received_on is None:
+        return
+    amount = convert(_payout_amount(chama), chama.currency_code, goal.currency_code, _rate(db))
+    entry = GoalEntry(goal_id=goal.id, entry_date=chama.received_on, amount=amount,
+                      note=f"Chama payout: {chama.name}, cycle {chama.cycle}")
+    db.add(entry)
+    db.flush()
+    chama.received_entry_id = entry.id
+
+
+def _undo_payout(db: Session, chama: Chama) -> None:
+    _remove_payout_entry(db, chama)
     chama.received_on = None
 
 
@@ -195,10 +212,11 @@ def update_chama(chama_id: int, body: ChamaPatch, month_id: int | None = None, d
     data = body.model_dump(exclude_unset=True)
     if data.get("currency_code") is not None:
         _check_currency(db, data["currency_code"])
+    move_payout = False
     if "payout_goal_id" in data:
         _check_goal(db, data["payout_goal_id"])
-        if chama.received_on is not None and data["payout_goal_id"] != chama.payout_goal_id:
-            raise HTTPException(409, "Your payout is marked received. Undo that before choosing another project.")
+        # a payout already received moves with it to the newly chosen project
+        move_payout = chama.received_on is not None and data["payout_goal_id"] != chama.payout_goal_id
     changes_payout = {"contribution", "currency_code", "member_count", "my_turn"}
     if chama.received_on is not None and changes_payout & {k for k, v in data.items() if v is not None}:
         raise HTTPException(409, "Your payout is marked received. Undo that before changing the amount, members or turn.")
@@ -206,6 +224,9 @@ def update_chama(chama_id: int, body: ChamaPatch, month_id: int | None = None, d
         if value is not None or key in ("payout_goal_id", "note"):
             setattr(chama, key, value)
     _check_turn(chama)
+    if move_payout:
+        _remove_payout_entry(db, chama)
+        _give_payout(db, chama)
     db.flush()
     sync_open_months(db)
     db.commit()
@@ -234,16 +255,8 @@ def set_payout_received(chama_id: int, body: ReceivedIn, month_id: int | None = 
     """Mark my payout as received. If a project is chosen, the money goes into it."""
     chama = _chama(db, chama_id)
     if body.received and chama.received_on is None:
-        when = body.received_on or date.today()
-        chama.received_on = when
-        goal = db.get(Goal, chama.payout_goal_id) if chama.payout_goal_id else None
-        if goal is not None:
-            amount = convert(_payout_amount(chama), chama.currency_code, goal.currency_code, _rate(db))
-            entry = GoalEntry(goal_id=goal.id, entry_date=when, amount=amount,
-                              note=f"Chama payout: {chama.name}, cycle {chama.cycle}")
-            db.add(entry)
-            db.flush()
-            chama.received_entry_id = entry.id
+        chama.received_on = body.received_on or date.today()
+        _give_payout(db, chama)
     elif not body.received and chama.received_on is not None:
         _undo_payout(db, chama)
     db.commit()

@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, fmt, money, MONTH_NAMES } from './api'
 import { ccy } from './api'
-import type { Goal, GoalKind, GoalStatus, GoalsView, Importance, Meta, MonthSummary } from './api'
+import { GOAL_CATEGORIES } from './api'
+import type { Goal, GoalFunding, GoalKind, GoalStatus, GoalsView, Importance, Meta, MonthSummary } from './api'
 import Chamas from './Chamas'
 import { useRun } from './hooks'
 import type { Run } from './hooks'
@@ -29,6 +30,15 @@ const KIND: { value: GoalKind; label: string }[] = [
   { value: 'saving_goal', label: 'Savings goal' },
 ]
 const CLOSED: GoalStatus[] = ['completed', 'cancelled']
+const CATEGORY = [{ value: '', label: 'No category' }, ...GOAL_CATEGORIES.map((c) => ({ value: c, label: c }))]
+const FUNDING: { value: GoalFunding; label: string }[] = [
+  { value: 'savings', label: 'Savings plan' },
+  { value: 'wallet', label: 'Main wallet' },
+]
+const FUNDING_HELP: Record<GoalFunding, string> = {
+  savings: 'Gets a share of the savings taken from each payment, in priority order, up to its monthly amount.',
+  wallet: 'Gets a line in the month plan for its monthly amount, paid from income after the bills, while it is Active and between its start and finish.',
+}
 
 // How the list is grouped on screen. Priority stays one list across the open groups.
 const GROUPS: { status: GoalStatus; label: string; hint: string; box: string; head: string; dot: string }[] = [
@@ -339,6 +349,20 @@ function GoalCard(props: {
             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">
               {g.kind === 'project' ? 'Project' : 'Savings goal'}
             </span>
+            {g.category && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">{g.category}</span>
+            )}
+            {!closed && (
+              <span
+                title={FUNDING_HELP[g.funding]}
+                className={
+                  'rounded px-1.5 py-0.5 text-[11px] font-semibold ' +
+                  (g.funding === 'wallet' ? 'bg-amber-100 text-amber-800' : 'bg-lime-100 text-lime-800')
+                }
+              >
+                {g.funding === 'wallet' ? 'Main wallet' : 'Savings plan'}
+              </span>
+            )}
             {g.term && (
               <span
                 title={`${g.months_planned} month${g.months_planned === 1 ? '' : 's'} from start to finish`}
@@ -460,6 +484,21 @@ function GoalDetail(props: {
           <span className={label}>Kind</span>
           <Select ariaLabel="Kind" className="w-full py-1.5" value={g.kind} options={KIND} onChange={(v) => save({ kind: v as GoalKind })} />
         </label>
+        <label>
+          <span className={label}>Category</span>
+          <Select
+            ariaLabel="Category"
+            className="w-full py-1.5"
+            value={g.category ?? ''}
+            options={CATEGORY}
+            onChange={(v) => save({ category: v === '' ? null : v })}
+          />
+        </label>
+        <label>
+          <span className={label}>Funded by</span>
+          <Select ariaLabel="Funded by" className="w-full py-1.5" value={g.funding} options={FUNDING} onChange={(v) => save({ funding: v as GoalFunding })} />
+        </label>
+        <p className="col-span-2 self-end text-xs text-slate-500">{FUNDING_HELP[g.funding]}</p>
       </div>
       <div>
         <span className={label}>Notes</span>
@@ -742,6 +781,8 @@ function NewGoal(props: { monthId: number; meta: Meta; run: Run; onDone: () => v
   const { monthId, meta, run, onDone } = props
   const [name, setName] = useState('')
   const [kind, setKind] = useState<GoalKind>('project')
+  const [category, setCategory] = useState('')
+  const [funding, setFunding] = useState<GoalFunding>('savings')
   const [currency, setCurrency] = useState('KES')
   const [target, setTarget] = useState('')
   const [opening, setOpening] = useState('')
@@ -769,6 +810,14 @@ function NewGoal(props: { monthId: number; meta: Meta; run: Run; onDone: () => v
         <label>
           <span className={label}>Kind</span>
           <Select ariaLabel="Kind" className="w-full py-1.5" value={kind} options={KIND} onChange={(v) => setKind(v as GoalKind)} />
+        </label>
+        <label>
+          <span className={label}>Category</span>
+          <Select ariaLabel="Category" className="w-full py-1.5" value={category} options={CATEGORY} onChange={setCategory} />
+        </label>
+        <label>
+          <span className={label}>Funded by</span>
+          <Select ariaLabel="Funded by" className="w-full py-1.5" value={funding} options={FUNDING} onChange={(v) => setFunding(v as GoalFunding)} />
         </label>
         <label>
           <span className={label}>Currency</span>
@@ -840,6 +889,8 @@ function NewGoal(props: { monthId: number; meta: Meta; run: Run; onDone: () => v
                 target_date: date || null,
                 importance,
                 status: 'planning',
+                category: category === '' ? null : category,
+                funding,
               }),
             ).then((ok) => ok && onDone())
           }

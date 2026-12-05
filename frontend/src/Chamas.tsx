@@ -201,7 +201,7 @@ function ChamaCard(props: { chama: Chama; month: MonthSummary; goals: Goal[]; me
 function ChamaDetail(props: { chama: Chama; month: MonthSummary; goals: Goal[]; meta: Meta; run: Run }) {
   const { chama: c, month, goals, meta, run } = props
   const save = (body: Parameters<typeof api.updateChama>[2]) => run(() => api.updateChama(month.id, c.id, body))
-  const locked = c.payout.received // amounts, members and project stay as they were once the payout is in
+  const locked = c.payout.received // the amount, members and turn stay as they were once the payout is in
 
   return (
     <div className="space-y-4 border-t border-slate-200 bg-slate-50/60 px-4 py-4">
@@ -267,7 +267,6 @@ function ChamaDetail(props: { chama: Chama; month: MonthSummary; goals: Goal[]; 
           <Select
             ariaLabel="My payout goes to"
             className="w-full py-1.5"
-            disabled={locked}
             value={c.payout.goal_id === null ? '' : String(c.payout.goal_id)}
             options={[{ value: '', label: 'No project (just mark it received)' }, ...goals.filter((g) => isOpen(g) || g.id === c.payout.goal_id).map((g) => ({ value: String(g.id), label: g.name }))]}
             onChange={(v) => save({ payout_goal_id: v === '' ? null : Number(v) })}
@@ -275,7 +274,7 @@ function ChamaDetail(props: { chama: Chama; month: MonthSummary; goals: Goal[]; 
         </label>
       </div>
 
-      {locked && <p className="text-xs text-slate-500">Your payout is marked received, so the amount, members, turn and project are kept as they were.</p>}
+      {locked && <p className="text-xs text-slate-500">Your payout is marked received, so the amount, members and turn are kept as they were. You can still choose or change the project it went to; the money moves with it.</p>}
 
       <div className="flex flex-wrap justify-between gap-2">
         {!c.finished ? (

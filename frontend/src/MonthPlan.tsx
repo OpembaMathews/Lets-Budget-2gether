@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { api, fmt, money, monthLabel, otherCurrency } from './api'
 import { ccy } from './api'
 import { ChamaPlan } from './ChamaPlan'
+import { ProjectPlan } from './ProjectPlan'
 import { TodayRate } from './TodayRate'
 import type { Group, Line, LineActual, LineKind, LineType, Location, Meta, MonthDetail, Priority, Total } from './api'
 import { Button, Card, EditBox, PhoneLabel, Select, Tabs } from './ui'
@@ -60,7 +61,10 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
   const goalsQuery = useQuery({ queryKey: ['goals', monthId], queryFn: () => api.goals(monthId) })
   const goalNames = new Map((goalsQuery.data?.goals ?? []).map((g) => [g.id, g.name]))
   const [collapsed, setCollapsed] = useState(readCollapsed)
-  const [tab, setTab] = useState<'plan' | 'chamas'>(() => (localStorage.getItem(TAB_KEY) === 'chamas' ? 'chamas' : 'plan'))
+  const [tab, setTab] = useState<'plan' | 'chamas' | 'projects'>(() => {
+    const saved = localStorage.getItem(TAB_KEY)
+    return saved === 'chamas' || saved === 'projects' ? saved : 'plan'
+  })
 
   function saveCollapsed(next: Set<number>) {
     setCollapsed(next)
@@ -76,6 +80,11 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
     saveCollapsed(next)
   }
   const groupIds = meta.locations.flatMap((l) => l.groups.map((g) => g.id))
+  // The app's own Chamas and Projects sections are shown on their own tabs
+  const projectSections = new Set(meta.locations.flatMap((l) => l.groups.filter((g) => g.is_project).map((g) => g.id)))
+  const keptSections = new Set(
+    meta.locations.flatMap((l) => l.groups.filter((g) => g.is_chama || g.is_project).map((g) => g.id)),
+  )
   const allCollapsed = groupIds.length > 0 && groupIds.every((id) => collapsed.has(id))
 
   async function run(action: () => Promise<unknown>) {
@@ -108,12 +117,14 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
           localStorage.setItem(TAB_KEY, key)
         }}
         tabs={[
-          { key: 'plan', label: 'Plan', count: month.lines.filter((l) => l.chama_id === null).length },
+          { key: 'plan', label: 'Plan', count: month.lines.filter((l) => !keptSections.has(l.group_id)).length },
           { key: 'chamas', label: 'Chamas', count: month.lines.filter((l) => l.chama_id !== null).length },
+          { key: 'projects', label: 'Projects', count: month.lines.filter((l) => projectSections.has(l.group_id)).length },
         ]}
       />
 
       {tab === 'chamas' && <ChamaPlan month={month} rate={rate} />}
+      {tab === 'projects' && <ProjectPlan month={month} meta={meta} rate={rate} />}
 
       {tab === 'plan' && (
         <>
@@ -290,8 +301,8 @@ function LocationBlock(props: {
         </p>
       </div>
       <div className="space-y-4">
-        {/* chama lines are shown together in their own block below */}
-        {location.groups.filter((group) => !group.is_chama).map((group) => (
+        {/* chama and wallet-project lines are shown on their own tabs */}
+        {location.groups.filter((group) => !group.is_chama && !group.is_project).map((group) => (
           <GroupCard
             key={group.id}
             group={group}
@@ -305,7 +316,7 @@ function LocationBlock(props: {
             onToggle={() => props.onToggle(group.id)}
           />
         ))}
-        {location.groups.filter((group) => !group.is_chama).length === 0 && (
+        {location.groups.filter((group) => !group.is_chama && !group.is_project).length === 0 && (
           <p className="text-sm text-slate-500">No sections yet. Add one in Settings.</p>
         )}
       </div>

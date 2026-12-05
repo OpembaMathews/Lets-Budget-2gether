@@ -67,6 +67,8 @@ class LineGroup(Base):
 
     # The app's own "Chamas" section in a location; its lines follow the chamas
     is_chama: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The app's own "Projects" section; its lines follow projects paid from the main wallet
+    is_project: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     location: Mapped[Location] = relationship(back_populates="groups")
 
 
@@ -322,6 +324,9 @@ class Goal(Base):
     # Order in which goals get money: 1 comes first.
     rank: Mapped[int] = mapped_column(Integer, default=0)
     funded_from: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Where its monthly amount comes from: a share of the savings taken from each payment
+    # ("savings"), or a line in the month plan paid from income after the bills ("wallet").
+    funding: Mapped[str] = mapped_column(String(8), default="savings", server_default="savings")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     items: Mapped[list["GoalItem"]] = relationship(

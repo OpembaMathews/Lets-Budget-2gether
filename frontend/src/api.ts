@@ -15,6 +15,8 @@ export interface Group {
   usual_recipient_id: number | null
   /** The app's own Chamas section; its lines follow your chamas */
   is_chama: boolean
+  /** The app's own Projects section; its lines follow projects paid from the main wallet */
+  is_project: boolean
 }
 
 export interface Location {
@@ -205,6 +207,19 @@ export interface SendBody {
 }
 
 export type GoalKind = 'project' | 'saving_goal'
+/** Where a project's monthly amount comes from: a share of the savings from each payment, or a plan line paid from income */
+export type GoalFunding = 'savings' | 'wallet'
+export const GOAL_CATEGORIES = [
+  'Business',
+  'Purchase',
+  'Construction',
+  'Land & property',
+  'Education',
+  'Family & events',
+  'Emergency',
+  'Savings',
+  'Other',
+] as const
 export type GoalStatus = 'planning' | 'active' | 'on_hold' | 'completed' | 'cancelled'
 export type Importance = 'high' | 'medium' | 'low'
 
@@ -249,6 +264,7 @@ export interface Goal {
   status: GoalStatus
   rank: number
   funded_from: string | null
+  funding: GoalFunding
   note: string | null
   funded: Money
   from_lines: Money

@@ -497,7 +497,7 @@ function LocationStep(props: { ctx: Ctx; location: Location }) {
   const allLines = month.data.lines
   // Sections that only hold savings or repayments are set up in later steps.
   const groups = loc.groups.filter(
-    (g) => !g.is_chama && (lines.some((l) => l.group_id === g.id) || !allLines.some((l) => l.group_id === g.id)),
+    (g) => !g.is_chama && !g.is_project && (lines.some((l) => l.group_id === g.id) || !allLines.some((l) => l.group_id === g.id)),
   )
   const total = lines
     .filter((l) => groups.some((g) => g.id === l.group_id))
@@ -1040,7 +1040,7 @@ function FinishStep(props: { ctx: Ctx }) {
   const homeSections = ctx.meta.locations
     .filter((l) => l.default_currency === 'KES')
     .flatMap((l) => l.groups)
-    .filter((g) => !g.is_chama && lines.some((l) => l.group_id === g.id && Number(l.planned) > 0))
+    .filter((g) => !g.is_chama && !g.is_project && lines.some((l) => l.group_id === g.id && Number(l.planned) > 0))
   const noRecipient = homeSections.filter((g) => g.usual_recipient_id === null)
   const openGoals = goals.data.goals.filter((g) => g.status !== 'completed' && g.status !== 'cancelled')
   const openDebts = debts.data.debts.filter((d) => d.status === 'open')

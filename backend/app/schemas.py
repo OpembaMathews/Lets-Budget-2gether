@@ -64,6 +64,7 @@ class GroupOut(ORM):
     sort_order: int
     usual_recipient_id: int | None = None
     is_chama: bool = False
+    is_project: bool = False
 
 
 class LocationIn(BaseModel):

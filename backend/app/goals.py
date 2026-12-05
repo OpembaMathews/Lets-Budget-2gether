@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .actuals import line_actuals
 from .auth import get_db
+from .managed_lines import sync_open_months
 from .models import BAND, BudgetLine, Currency, Goal, GoalEntry, GoalItem, IncomeArrival, LineGroup, Location, Month
 from .services import convert
 from .split import jsonify
@@ -41,12 +42,17 @@ OPEN = ("planning", "active", "on_hold")
 Kind = Literal["project", "saving_goal"]
 Status = Literal["planning", "active", "on_hold", "completed", "cancelled"]
 Importance = Literal["high", "medium", "low"]
+# Where the monthly amount comes from: a share of the savings from each payment, or a plan line
+# paid from income after the bills (see managed_lines.py)
+Funding = Literal["savings", "wallet"]
+Category = Literal["Business", "Purchase", "Construction", "Land & property", "Education", "Family & events",
+                   "Emergency", "Savings", "Other"]
 
 
 class GoalIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     kind: Kind = "project"
-    category: str | None = Field(default=None, max_length=60)
+    category: Category | None = None
     currency_code: str = "KES"
     target: Decimal = Field(default=Decimal("0"), ge=0)
     opening_amount: Decimal = Field(default=Decimal("0"), ge=0)
@@ -56,13 +62,14 @@ class GoalIn(BaseModel):
     importance: Importance = "medium"
     status: Status = "planning"
     funded_from: str | None = Field(default=None, max_length=80)
+    funding: Funding = "savings"
     note: str | None = None
 
 
 class GoalPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     kind: Kind | None = None
-    category: str | None = Field(default=None, max_length=60)
+    category: Category | None = None
     currency_code: str | None = None
     target: Decimal | None = Field(default=None, ge=0)
     opening_amount: Decimal | None = Field(default=None, ge=0)
@@ -72,6 +79,7 @@ class GoalPatch(BaseModel):
     importance: Importance | None = None
     status: Status | None = None
     funded_from: str | None = Field(default=None, max_length=80)
+    funding: Funding | None = None
     note: str | None = None
 
 
@@ -157,7 +165,8 @@ def goals_view(db: Session, month_id: int | None) -> dict:
     }
     unshared: dict[str, Decimal] = {}
     shared_this_month = ZERO
-    open_goals = [g for g in goals if g.status in OPEN and g.monthly_amount]
+    # only projects on the savings plan share the savings; wallet ones have their own plan line
+    open_goals = [g for g in goals if g.status in OPEN and g.monthly_amount and g.funding == "savings"]
     for m in months:
         pool: dict[str, Decimal] = {}
         arrivals = db.scalars(
@@ -262,7 +271,7 @@ def goals_view(db: Session, month_id: int | None) -> dict:
             "target": g.target, "opening_amount": g.opening_amount, "monthly_amount": g.monthly_amount,
             "start_date": g.start_date, "target_date": g.target_date,
             "months_planned": months_planned, "term": term, "suggested_monthly": suggested, "importance": g.importance, "status": g.status, "rank": g.rank,
-            "funded_from": g.funded_from, "note": g.note,
+            "funded_from": g.funded_from, "funding": g.funding, "note": g.note,
             "funded": funded, "from_lines": per_goal_lines[g.id], "from_savings": from_savings[g.id],
             "from_entries": entries,
             "needed": needed, "percent": round(float(funded / g.target * 100), 1) if g.target > 0 else None,
@@ -334,6 +343,8 @@ def create_goal(body: GoalIn, month_id: int | None = None, db: Session = Depends
     db.add(goal)
     db.flush()
     _renumber(db)
+    db.flush()
+    sync_open_months(db)  # a wallet project gets its plan line
     db.commit()
     return goals_view(db, month_id)
 
@@ -350,6 +361,8 @@ def update_goal(goal_id: int, body: GoalPatch, month_id: int | None = None, db: 
             setattr(goal, key, value)
     if "status" in data:
         _renumber(db)
+    db.flush()
+    sync_open_months(db)  # funding, amount, dates or status may change its plan line
     db.commit()
     return goals_view(db, month_id)
 
@@ -362,6 +375,8 @@ def delete_goal(goal_id: int, month_id: int | None = None, db: Session = Depends
     db.delete(goal)
     db.flush()
     _renumber(db)
+    db.flush()
+    sync_open_months(db)  # its wallet line leaves the plan
     db.commit()
     return goals_view(db, month_id)
 
@@ -445,6 +460,7 @@ def set_goal_order(body: OrderIn, month_id: int | None = None, db: Session = Dep
     db.flush()  # the session does not write changes on its own before the next query
     _renumber(db)  # active, then planning, then on hold, then completed and cancelled
     db.flush()
+    sync_open_months(db)
     # project lines are funded in this order, so share out open months' payments again
     from .income import load_month
     from .split import resplit_month
