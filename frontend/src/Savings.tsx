@@ -38,6 +38,10 @@ export default function Savings(props: { month: MonthSummary; onError: (m: strin
   if (!query.data) return <p className="text-red-700">Could not load your savings.</p>
   const v = query.data
   const t = v.this_month
+  // Still yours: savings not labelled for anything, plus what saving goals hold
+  const yours: Record<string, string> = { ...v.wallet.kept }
+  for (const [code, amount] of Object.entries(v.wallet.in_goals))
+    yours[code] = String(Number(yours[code] ?? 0) + Number(amount))
   const savedThisMonth: Record<string, string> = { ...t.saved }
   for (const [code, amount] of Object.entries(t.leftover_saved))
     savedThisMonth[code] = String(Number(savedThisMonth[code] ?? 0) + Number(amount))
@@ -56,13 +60,16 @@ export default function Savings(props: { month: MonthSummary; onError: (m: strin
         <div className="rounded-xl bg-brand-800 p-4 text-white shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wide text-brand-300">In your savings wallet</p>
           <p className="num mt-1 text-2xl font-bold">
-            <Amounts values={v.wallet.kept} empty="Nothing yet" />
+            <Amounts values={yours} empty="Nothing yet" />
           </p>
           <p className="num text-sm text-brand-100">
-            Saved so far <Amounts values={v.wallet.saved} empty="0" />
+            In saving goals <Amounts values={v.wallet.in_goals} empty="0" />
           </p>
           <p className="num text-sm text-brand-100">
-            Given to projects <Amounts values={v.wallet.shared} empty="0" />
+            Not labelled <Amounts values={v.wallet.kept} empty="0" />
+          </p>
+          <p className="num text-sm text-brand-100">
+            Spent on projects <Amounts values={v.wallet.to_projects} empty="0" />
           </p>
         </div>
         <Card className="p-4">
@@ -101,6 +108,48 @@ export default function Savings(props: { month: MonthSummary; onError: (m: strin
         ) : (
           v.payments.map((p) => <PaymentRow key={p.arrival_id} p={p} suggestions={v.suggestions} run={run} />)
         )}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-lg font-bold text-brand-900">Saving goals</h2>
+        {v.envelopes.length === 0 ? (
+          <Card className="p-4 text-sm text-slate-600">
+            No saving goals yet. On Projects & goals, add one with the kind "Savings goal": an emergency fund, a school
+            fees reserve. Its money stays yours, and you can take some out when you need it.
+          </Card>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {v.envelopes.map((e) => {
+              const pct = Number(e.target) > 0 ? Math.min(100, (Number(e.balance) / Number(e.target)) * 100) : 0
+              return (
+                <Card key={e.id} className="p-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <p className="font-semibold text-brand-900">{e.name}</p>
+                    {e.full ? (
+                      <span className="rounded bg-lime-200 px-1.5 py-0.5 text-[11px] font-semibold text-lime-900">Full</span>
+                    ) : (
+                      e.monthly_amount && <span className="num text-xs text-slate-500">up to {money(e.monthly_amount, e.currency_code)} a month</span>
+                    )}
+                  </div>
+                  <p className="num mt-1 text-xl font-bold text-brand-900">{money(e.balance, e.currency_code)}</p>
+                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-200">
+                    <div className={'h-full ' + (e.full ? 'bg-leaf' : 'bg-brand-600')} style={{ width: `${pct}%` }} />
+                  </div>
+                  <p className="num mt-1 text-xs text-slate-600">
+                    of {money(e.target, e.currency_code)}
+                    {e.target_months !== null && ` (${e.target_months} months of essentials)`}
+                    {Number(e.withdrawn) > 0 && ` · ${fmt(e.withdrawn)} taken out so far`}
+                  </p>
+                  <p className="text-xs text-slate-500">{e.account_name ? `Kept in ${e.account_name}` : 'Where it is kept: not said'}</p>
+                </Card>
+              )
+            })}
+          </div>
+        )}
+        <p className="text-xs text-slate-500">
+          A saving goal's money stays in your wallet. Take some out on Projects & goals when you need it; it then fills
+          again in its priority place. A full goal takes nothing, so your savings go to the next one.
+        </p>
       </section>
 
       <section className="space-y-2">

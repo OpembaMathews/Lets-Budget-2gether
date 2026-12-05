@@ -269,6 +269,18 @@ export interface Goal {
   rank: number
   funded_from: string | null
   funding: GoalFunding
+  /** The typed target; `target` is the one in use (months of essentials when target_months is set) */
+  target_amount: Money
+  /** A saving goal's target as months of essential bills, worked out from the plan */
+  target_months: number | null
+  /** Where a saving goal's money is kept */
+  account_id: number | null
+  account_name: string | null
+  /** What it holds now: everything put in, less what was taken out */
+  balance: Money
+  withdrawn: Money
+  /** A saving goal that has reached its target: it takes no savings until money is taken out */
+  full: boolean
   /** For a wallet project: the income that pays its monthly line */
   paid_by_source_id: number | null
   note: string | null
@@ -341,7 +353,16 @@ export interface Chama {
 /** The savings wallet: the percentage of each payment, plus leftovers saved. */
 export interface SavingsView {
   month: { id: number; label: string; rate: string } | null
-  wallet: { saved: Record<string, Money>; kept: Record<string, Money>; shared: Record<string, Money> }
+  wallet: {
+    saved: Record<string, Money>
+    /** Savings not labelled for any goal */
+    kept: Record<string, Money>
+    shared: Record<string, Money>
+    /** What saving goals hold: still yours */
+    in_goals: Record<string, Money>
+    /** Savings and leftovers given to projects */
+    to_projects: Record<string, Money>
+  }
   this_month: {
     saved: Record<string, Money>
     leftover_saved: Record<string, Money>
@@ -367,6 +388,19 @@ export interface SavingsView {
   shared: { id: number; name: string; currency_code: string; amount: Money; monthly_amount: Money | null; needed: Money }[]
   savings_plan_projects: { id: number; name: string; currency_code: string; monthly_amount: Money | null; needed: Money; status: string }[]
   suggestions: { id: number; name: string; currency_code: string; needed: Money; reason: string }[]
+  envelopes: {
+    id: number
+    name: string
+    currency_code: string
+    balance: Money
+    target: Money
+    target_months: number | null
+    full: boolean
+    account_name: string | null
+    monthly_amount: Money | null
+    status: string
+    withdrawn: Money
+  }[]
 }
 
 export interface GoalsView {
@@ -407,7 +441,7 @@ export interface ReviewView {
     needs_review: number
   }
   balances: {
-    accounts: { account_id: number; name: string; currency_code: string; kind: string; actual_balance: Money | null; note: string | null }[]
+    accounts: { account_id: number; name: string; currency_code: string; kind: string; actual_balance: Money | null; note: string | null; in_goals: Money }[]
     currencies: {
       currency_code: string
       opening: Money | null
@@ -758,7 +792,7 @@ export const api = {
   updateGoalItem: (monthId: number, id: number, body: Partial<{ name: string; category: string | null; estimate: string; actual: string | null; done: boolean }>) =>
     request<GoalsView>('PATCH', `/goal-items/${id}?month_id=${monthId}`, body),
   deleteGoalItem: (monthId: number, id: number) => request<GoalsView>('DELETE', `/goal-items/${id}?month_id=${monthId}`),
-  addGoalEntry: (monthId: number, id: number, body: { entry_date: string; amount: string; note?: string | null }) =>
+  addGoalEntry: (monthId: number, id: number, body: { entry_date: string; amount: string; note?: string | null; kind?: 'deposit' | 'withdrawal' }) =>
     request<GoalsView>('POST', `/goals/${id}/entries?month_id=${monthId}`, body),
   deleteGoalEntry: (monthId: number, id: number) => request<GoalsView>('DELETE', `/goal-entries/${id}?month_id=${monthId}`),
 

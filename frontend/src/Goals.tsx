@@ -324,6 +324,7 @@ function GoalCard(props: {
 
   let pace: string
   if (closed) pace = g.status === 'completed' ? 'Completed' : 'Cancelled'
+  else if (g.full) pace = 'Full: takes no savings until money is taken out'
   else if (done) pace = 'Target reached'
   else if (g.months_left !== null && g.finish) pace = `Done by ${monthYear(g.finish)} at ${money(g.pace, cur)} a month`
   else pace = 'No monthly amount yet'
@@ -374,6 +375,10 @@ function GoalCard(props: {
                 {g.term === 'short' ? 'Short' : 'Long-term'} · {g.months_planned} mo
               </span>
             )}
+            {g.full && <span className="rounded bg-lime-200 px-1.5 py-0.5 text-[11px] font-semibold text-lime-900">Full</span>}
+            {g.kind === 'saving_goal' && g.account_name && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">Kept in {g.account_name}</span>
+            )}
             {g.importance === 'high' && !closed && (
               <span className="rounded bg-brand-700 px-1.5 py-0.5 text-[11px] font-semibold text-white">High</span>
             )}
@@ -383,7 +388,8 @@ function GoalCard(props: {
           </div>
           <div className="mt-1 flex flex-wrap justify-between gap-x-4 text-xs text-slate-600">
             <span className="num">
-              {fmt(g.funded)} of {money(g.target, cur)}
+              {fmt(g.balance)} of {money(g.target, cur)}
+              {g.target_months !== null && ` (${g.target_months} months of essentials)`}
               {g.percent !== null && ` · ${Math.floor(g.percent)}%`}
             </span>
             <span className={g.on_time === false ? 'font-semibold text-amber-800' : ''}>
@@ -427,8 +433,56 @@ function GoalDetail(props: {
         </div>
         <div>
           <span className={label}>Target ({ccy(cur)})</span>
-          <EditBox ariaLabel="Target" numeric value={String(Number(g.target))} onCommit={(v) => save({ target: v })} className="border-slate-300 bg-white" />
+          {g.target_months !== null ? (
+            <p className="num px-2 py-1 text-sm font-semibold text-brand-900" title="Worked out from this month's essential bills">
+              {money(g.target, cur)}
+            </p>
+          ) : (
+            <EditBox ariaLabel="Target" numeric value={String(Number(g.target_amount))} onCommit={(v) => save({ target: v })} className="border-slate-300 bg-white" />
+          )}
         </div>
+        {g.kind === 'saving_goal' && (
+          <>
+            <label>
+              <span className={label}>Target is</span>
+              <Select
+                ariaLabel="Target is"
+                className="w-full py-1.5"
+                value={g.target_months === null ? 'amount' : 'months'}
+                options={[
+                  { value: 'amount', label: 'An amount I type' },
+                  { value: 'months', label: 'Months of essential bills' },
+                ]}
+                onChange={(v) => save({ target_months: v === 'months' ? 3 : null })}
+              />
+            </label>
+            {g.target_months !== null && (
+              <div>
+                <span className={label}>Months of essentials</span>
+                <EditBox
+                  ariaLabel="Months of essentials"
+                  numeric
+                  value={String(g.target_months)}
+                  onCommit={(v) => save({ target_months: Math.max(1, Math.min(36, Math.round(Number(v)))) })}
+                  className="border-slate-300 bg-white"
+                />
+              </div>
+            )}
+            <label>
+              <span className={label}>Kept in</span>
+              <Select
+                ariaLabel="Kept in"
+                className="w-full py-1.5"
+                value={g.account_id === null ? '' : String(g.account_id)}
+                options={[
+                  { value: '', label: 'Not said' },
+                  ...meta.accounts.filter((a) => a.active || a.id === g.account_id).map((a) => ({ value: String(a.id), label: a.name })),
+                ]}
+                onChange={(v) => save({ account_id: v === '' ? null : Number(v) })}
+              />
+            </label>
+          </>
+        )}
         <div>
           <span className={label}>Already in before</span>
           <EditBox ariaLabel="Already in" numeric value={String(Number(g.opening_amount))} onCommit={(v) => save({ opening_amount: v })} className="border-slate-300 bg-white" />
@@ -745,7 +799,7 @@ function History(props: { goal: Goal; monthId: number; run: Run }) {
   const cur = g.currency_code
   return (
     <div>
-      <h3 className="mb-2 text-sm font-semibold text-brand-900">Money in</h3>
+      <h3 className="mb-2 text-sm font-semibold text-brand-900">{g.kind === 'saving_goal' ? 'Money in and out' : 'Money in'}</h3>
       <div className="rounded-lg border border-slate-200 bg-white">
         {g.history.length === 0 && <p className="px-3 py-2 text-sm text-slate-500">Nothing yet.</p>}
         {g.history.map((h, n) => (
@@ -754,7 +808,7 @@ function History(props: { goal: Goal; monthId: number; run: Run }) {
               <span className="text-slate-500">{h.when}</span> · {h.source}
             </span>
             <span className="flex items-center gap-2">
-              <span className="num font-semibold text-brand-900">{money(h.amount, cur)}</span>
+              <span className={'num font-semibold ' + (Number(h.amount) < 0 ? 'text-red-700' : 'text-brand-900')}>{money(h.amount, cur)}</span>
               {h.entry_id !== undefined && (
                 <button
                   type="button"
@@ -790,7 +844,44 @@ function History(props: { goal: Goal; monthId: number; run: Run }) {
           Add
         </Button>
       </form>
+      {g.kind === 'saving_goal' && <TakeOut goal={g} monthId={monthId} run={run} />}
     </div>
+  )
+}
+
+/** Take money out of a saving goal: it holds less, and fills again in its priority place. */
+function TakeOut(props: { goal: Goal; monthId: number; run: Run }) {
+  const { goal: g, monthId, run } = props
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [amount, setAmount] = useState('')
+  const [why, setWhy] = useState('')
+  const cur = g.currency_code
+  const tooMuch = Number(amount) > Number(g.balance)
+  return (
+    <form
+      className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!(Number(amount) > 0) || tooMuch) return
+        void run(() =>
+          api.addGoalEntry(monthId, g.id, { entry_date: date, amount, note: why.trim() || null, kind: 'withdrawal' }),
+        ).then((ok) => {
+          if (ok) {
+            setAmount('')
+            setWhy('')
+          }
+        })
+      }}
+    >
+      <span className="text-xs font-semibold text-amber-900">Take money out (holds {money(g.balance, cur)}):</span>
+      <input aria-label="Date taken out" type="date" className={box} value={date} onChange={(e) => setDate(e.target.value)} />
+      <input aria-label="Amount taken out" className={box + ' num w-28 text-right'} inputMode="decimal" placeholder={ccy(cur)} value={amount} onChange={(e) => setAmount(e.target.value)} />
+      <input aria-label="What for" className={box + ' w-44'} placeholder="e.g. Hospital bill" value={why} onChange={(e) => setWhy(e.target.value)} />
+      <Button type="submit" variant="ghost" disabled={!(Number(amount) > 0) || tooMuch}>
+        Take out
+      </Button>
+      {tooMuch && <span className="text-xs text-red-700">More than it holds.</span>}
+    </form>
   )
 }
 
