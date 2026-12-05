@@ -2,6 +2,7 @@
 // Bills no income pays are listed, because no payment pays them until one is chosen.
 import { useQuery } from '@tanstack/react-query'
 import { api, fmt, money } from './api'
+import { incomeColor } from './incomeColors'
 import { Card } from './ui'
 
 export function WhoPays(props: { monthId: number }) {
@@ -34,7 +35,12 @@ export function WhoPays(props: { monthId: number }) {
               const spare = Number(c.spare)
               return (
                 <tr key={c.source_id} className="border-t border-slate-100">
-                  <td className="py-1.5 font-medium text-brand-900">{c.name}</td>
+                  <td className="py-1.5 font-medium text-brand-900">
+                    <span
+                      className={'mr-2 inline-block h-2.5 w-2.5 rounded-full ' + incomeColor(c.source_id, carry.map((x) => ({ id: x.source_id }))).dot}
+                    />
+                    {c.name}
+                  </td>
                   <td className="py-1.5 text-right">{money(c.expected, c.currency_code)}</td>
                   <td className="py-1.5 text-right text-leaf-dark">{fmt(c.saving)}</td>
                   <td className="py-1.5 text-right">{fmt(c.bills)}</td>

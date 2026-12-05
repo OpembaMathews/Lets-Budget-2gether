@@ -4,6 +4,8 @@ import { createContext, useContext, useState } from 'react'
 import { api, fmt, money, monthLabel, otherCurrency } from './api'
 import { ccy } from './api'
 import { ChamaPlan } from './ChamaPlan'
+import { IncomeBoard } from './IncomeBoard'
+import { incomeColor } from './incomeColors'
 import { ProjectPlan } from './ProjectPlan'
 import { WhoPays } from './WhoPays'
 import { TodayRate } from './TodayRate'
@@ -67,6 +69,10 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
   const sourcesQuery = useQuery({ queryKey: ['sources'], queryFn: api.sources })
   const sources = (sourcesQuery.data ?? []).filter((s) => s.active).map((s) => ({ id: s.id, name: s.name }))
   const [collapsed, setCollapsed] = useState(readCollapsed)
+  // The plan by place (Taiwan, Kenya…) or by the income that pays each section
+  const [planView, setPlanView] = useState<'place' | 'income'>(() =>
+    localStorage.getItem('plan-view') === 'income' ? 'income' : 'place',
+  )
   const [tab, setTab] = useState<'plan' | 'chamas' | 'projects'>(() => {
     const saved = localStorage.getItem(TAB_KEY)
     return saved === 'chamas' || saved === 'projects' ? saved : 'plan'
@@ -136,49 +142,67 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
         {tab === 'plan' && (
           <>
             <Summary month={month} meta={meta} />
-            <WhoPays monthId={month.id} />
+            <Tabs
+              value={planView}
+              onChange={(key) => {
+                setPlanView(key)
+                localStorage.setItem('plan-view', key)
+              }}
+              tabs={[
+                { key: 'place', label: 'By place' },
+                { key: 'income', label: 'By income' },
+              ]}
+            />
 
-            {totals.needs_review > 0 && !locked && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
-                <p className="text-sm text-amber-900">
-                  <strong>{totals.needs_review}</strong> variable {totals.needs_review === 1 ? 'amount was' : 'amounts were'}{' '}
-                  carried over{month.copied_from ? ` from ${month.copied_from}` : ''} as a suggestion. Change the ones that
-                  differ this month, then confirm the rest.
-                </p>
-                <Button variant="ghost" onClick={() => run(() => api.confirmAll(month.id))}>
-                  Confirm all
-                </Button>
-              </div>
-            )}
+            {planView === 'income' ? (
+              <IncomeBoard month={month} meta={meta} sources={sources} locked={locked} run={run} />
+            ) : (
+              <>
+                <WhoPays monthId={month.id} />
 
-            {groupIds.length > 1 && (
-              <div className="-mb-3 flex justify-end">
-                <button
-                  type="button"
-                  className="rounded-md px-2 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50"
-                  onClick={() => saveCollapsed(new Set(allCollapsed ? [] : groupIds))}
-                >
-                  {allCollapsed ? 'Expand all sections' : 'Collapse all sections'}
-                </button>
-              </div>
-            )}
+                {totals.needs_review > 0 && !locked && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+                    <p className="text-sm text-amber-900">
+                      <strong>{totals.needs_review}</strong> variable {totals.needs_review === 1 ? 'amount was' : 'amounts were'}{' '}
+                      carried over{month.copied_from ? ` from ${month.copied_from}` : ''} as a suggestion. Change the ones that
+                      differ this month, then confirm the rest.
+                    </p>
+                    <Button variant="ghost" onClick={() => run(() => api.confirmAll(month.id))}>
+                      Confirm all
+                    </Button>
+                  </div>
+                )}
 
-            {meta.locations.map((location) => (
-              <LocationBlock
-                key={location.id}
-                location={location}
-                month={month}
-                rate={rate}
-                locked={locked}
-                run={run}
-                goalNames={goalNames}
-                collapsed={collapsed}
-                onToggle={toggle}
-              />
-            ))}
+                {groupIds.length > 1 && (
+                  <div className="-mb-3 flex justify-end">
+                    <button
+                      type="button"
+                      className="rounded-md px-2 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50"
+                      onClick={() => saveCollapsed(new Set(allCollapsed ? [] : groupIds))}
+                    >
+                      {allCollapsed ? 'Expand all sections' : 'Collapse all sections'}
+                    </button>
+                  </div>
+                )}
 
-            {meta.locations.length === 0 && (
-              <Card className="p-6 text-sm text-slate-600">Add a location in Settings to start planning.</Card>
+                {meta.locations.map((location) => (
+                  <LocationBlock
+                    key={location.id}
+                    location={location}
+                    month={month}
+                    rate={rate}
+                    locked={locked}
+                    run={run}
+                    goalNames={goalNames}
+                    collapsed={collapsed}
+                    onToggle={toggle}
+                  />
+                ))}
+
+                {meta.locations.length === 0 && (
+                  <Card className="p-6 text-sm text-slate-600">Add a location in Settings to start planning.</Card>
+                )}
+              </>
             )}
           </>
         )}
@@ -379,11 +403,11 @@ function GroupCard(props: {
                 {lines.length} line{lines.length === 1 ? '' : 's'}
               </span>
             )}
-            {collapsed && (
-              <span className={'text-xs ' + (payerName ? 'text-slate-500' : 'font-semibold text-amber-800')}>
-                · {payerName ? `paid by ${payerName}` : 'no income pays it'}
-              </span>
-            )}
+            <span
+              className={'rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ' + incomeColor(group.paid_by_source_id, sources).chip}
+            >
+              {payerName ? `Paid by ${payerName}` : 'No income pays it'}
+            </span>
             {collapsed && toConfirm > 0 && (
               <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
                 {toConfirm} to confirm
@@ -396,17 +420,17 @@ function GroupCard(props: {
         </button>
         {!collapsed && (
           <>
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-1.5 text-xs text-slate-600">
-              <span>Paid by</span>
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 text-sm text-slate-600">
+              <span className="font-semibold text-brand-900">Paid by</span>
               <Select
                 ariaLabel={`Income that pays ${group.name}`}
                 disabled={locked}
-                className={'py-0.5 text-xs ' + (payerName ? '' : 'border-amber-400 bg-amber-50')}
+                className={'py-1 text-sm font-semibold ' + (payerName ? '' : 'border-amber-400 bg-amber-50')}
                 value={group.paid_by_source_id === null ? '' : String(group.paid_by_source_id)}
                 options={[{ value: '', label: 'No income yet' }, ...sources.map((x) => ({ value: String(x.id), label: x.name }))]}
                 onChange={(v) => void run(() => api.updateGroup(group.id, { paid_by_source_id: v === '' ? null : Number(v) }))}
               />
-              <span className="text-slate-500">
+              <span className="text-xs text-slate-500">
                 {payerName
                   ? `New ${payerName} payments start with these bills ticked. A line below can be paid by another income.`
                   : 'No payment pays these bills until you choose an income.'}
@@ -510,8 +534,10 @@ function LineRow(props: {
             aria-label={`Income that pays ${line.name}`}
             title="Which income pays this line"
             className={
-              'ml-1 max-w-full rounded border-0 bg-transparent px-1 py-0 text-[11px] outline-none hover:bg-slate-100 focus:ring-1 focus:ring-brand-300 ' +
-              (line.paid_by_source_id !== null ? 'font-semibold text-brand-700' : 'text-slate-400')
+              'ml-2 mt-0.5 max-w-full cursor-pointer rounded-full border-0 px-2.5 py-0.5 text-xs outline-none focus:ring-2 focus:ring-brand-300 ' +
+              (line.paid_by_source_id !== null
+                ? 'font-semibold ring-1 ' + incomeColor(line.paid_by_source_id, sources).chip
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200')
             }
             value={line.paid_by_source_id === null ? '' : String(line.paid_by_source_id)}
             onChange={(e) => void run(() => api.updateLine(line.id, { paid_by_source_id: e.target.value === '' ? null : Number(e.target.value) }))}
