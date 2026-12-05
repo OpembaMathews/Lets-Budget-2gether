@@ -294,6 +294,9 @@ export interface Chama {
   rounds: ChamaRound[]
   paid_count: number
   paid_in: Money
+  /** Rounds not paid yet, and what they come to, to finish this cycle */
+  rounds_left: number
+  still_to_pay: Money
   next_due: ChamaRound | null
   this_month: { rounds: number; amount: Money; unpaid: Money }
   payout: {

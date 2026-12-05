@@ -93,6 +93,9 @@ def _row(chama: Chama, goals: dict[int, Goal], month: Month | None) -> dict:
         "end_date": rounds[-1]["date"] if rounds else None,
         "paid_count": len(paid),
         "paid_in": chama.contribution * len(paid),
+        # what is left to finish every round of this cycle
+        "rounds_left": chama.member_count - len(paid),
+        "still_to_pay": chama.contribution * (chama.member_count - len(paid)),
         "next_due": next_due,
         "this_month": {
             "rounds": len(in_month),

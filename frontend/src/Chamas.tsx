@@ -150,11 +150,31 @@ function ChamaCard(props: { chama: Chama; month: MonthSummary; goals: Goal[]; me
           ))}
         </div>
 
+        {/* How far through the cycle: paid so far, and what is left to finish every round */}
+        <div>
+          <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+            <div className="h-full bg-brand-600" style={{ width: `${total > 0 ? (Number(c.paid_in) / total) * 100 : 0}%` }} />
+          </div>
+          <div className="num mt-1 flex flex-wrap justify-between gap-x-4 text-xs">
+            <span className="text-slate-600">
+              Paid {fmt(c.paid_in)} of {money(total, cur)} · {c.paid_count} of {c.rounds.length} rounds
+            </span>
+            <span className={c.rounds_left === 0 ? 'font-semibold text-leaf-dark' : 'font-semibold text-brand-900'}>
+              {c.rounds_left === 0
+                ? 'All rounds paid'
+                : `${money(c.still_to_pay, cur)} left · ${c.rounds_left} round${c.rounds_left === 1 ? '' : 's'} to go, last ${day(c.end_date)}`}
+            </span>
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <span className="num">
-            Paid {fmt(c.paid_in)} of {money(total, cur)}
-            {c.next_due && !c.finished && ` · next: round ${c.next_due.round}${c.next_due.is_me ? ' (yours)' : ''}, ${day(c.next_due.date)}`}
-            {Number(c.this_month.rounds) > 0 && ` · this month ${fmt(c.this_month.amount)}`}
+            {[
+              c.next_due && !c.finished && `Next: round ${c.next_due.round}${c.next_due.is_me ? ' (yours)' : ''}, ${day(c.next_due.date)}`,
+              Number(c.this_month.rounds) > 0 && `this month ${fmt(c.this_month.amount)}`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
           <div className="flex flex-wrap items-center gap-2">
             {!p.received ? (

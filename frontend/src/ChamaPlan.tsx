@@ -1,5 +1,6 @@
 // The month plan's Chamas block: every chama's rounds this month in one place, paid from income as
-// essential bills. Amounts can be shown as paid, or all in NTD or all in KES to compare them.
+// essential bills. The amounts are fixed, so the block tracks rounds paid to the treasurer (ticked on
+// the chama) instead of an actual. Amounts can be shown as paid, or all in NTD or all in KES.
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, ccy, fmt, money } from './api'
@@ -44,12 +45,18 @@ export function ChamaPlan(props: { month: MonthDetail; rate: number }) {
     return { paid: here.filter((r) => r.paid).length, due: here.length }
   }
 
-  const totals = new Map<string, { budget: number; actual: number }>()
+  /** Paid to the treasurer this month, in the line's own currency: its share of the budget per round paid. */
+  const paidAmount = (l: (typeof lines)[number]) => {
+    const r = paidRounds(l.chama_id as number)
+    return r && r.due > 0 ? (Number(l.planned) * r.paid) / r.due : 0
+  }
+
+  const totals = new Map<string, { budget: number; paid: number }>()
   for (const l of lines) {
     const code = cur(l.currency_code)
-    const t = totals.get(code) ?? { budget: 0, actual: 0 }
+    const t = totals.get(code) ?? { budget: 0, paid: 0 }
     t.budget += conv(Number(l.planned), l.currency_code)
-    t.actual += conv(Number(month.actuals[l.id]?.actual ?? 0), l.currency_code)
+    t.paid += conv(paidAmount(l), l.currency_code)
     totals.set(code, t)
   }
 
@@ -61,7 +68,7 @@ export function ChamaPlan(props: { month: MonthDetail; rate: number }) {
           {[...totals].map(([code, t], i) => (
             <span key={code}>
               {i > 0 && <span className="font-normal text-slate-400"> · </span>}
-              {fmt(t.actual)} <span className="font-normal text-slate-500">of</span> {money(t.budget, code)}
+              {fmt(t.paid)} <span className="font-normal text-slate-500">paid of</span> {money(t.budget, code)}
             </span>
           ))}
         </p>
@@ -93,15 +100,15 @@ export function ChamaPlan(props: { month: MonthDetail; rate: number }) {
           </div>
           <div className={GRID + ' border-b border-slate-200 px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500'}>
             <span>Chama</span>
-            <span className="text-right">To treasurer</span>
+            <span className="text-right">Rounds paid</span>
             <span className="text-right">Budget</span>
-            <span className="text-right">Actual</span>
-            <span className="text-right">Left</span>
+            <span className="text-right">Paid</span>
+            <span className="text-right">Still to pay</span>
           </div>
           {lines.map((l) => {
             const code = cur(l.currency_code)
             const budget = conv(Number(l.planned), l.currency_code)
-            const actual = conv(Number(month.actuals[l.id]?.actual ?? 0), l.currency_code)
+            const paid = conv(paidAmount(l), l.currency_code)
             const converted = code !== l.currency_code
             const rounds = paidRounds(l.chama_id as number)
             return (
@@ -120,22 +127,22 @@ export function ChamaPlan(props: { month: MonthDetail; rate: number }) {
                     (rounds && rounds.paid === rounds.due ? 'font-semibold text-leaf-dark' : 'text-slate-600')
                   }
                 >
-                  {rounds ? `${rounds.paid} of ${rounds.due} paid` : ''}
+                  {rounds ? `${rounds.paid} of ${rounds.due}` : ''}
                 </span>
                 <span className="num text-right">
                   {converted && <span className="text-slate-400">≈ </span>}
                   {money(budget, code)}
                 </span>
-                <span className="num text-right">{fmt(actual)}</span>
-                <span className={'num text-right ' + (actual > budget ? 'text-red-700' : 'text-slate-700')}>
-                  {fmt(budget - actual)}
+                <span className="num text-right">{fmt(paid)}</span>
+                <span className={'num text-right ' + (budget - paid > 0 ? 'font-semibold text-brand-900' : 'text-leaf-dark')}>
+                  {budget - paid > 0 ? fmt(budget - paid) : 'Done'}
                 </span>
               </div>
             )
           })}
           <p className="rounded-b-xl px-4 py-2 text-xs text-slate-500">
-            Each chama counts with the location that uses its currency. Change a chama under Projects → Chamas; its rounds
-            here follow.
+            Tick a round as paid under Projects → Chamas once you have paid the treasurer. Each chama counts with the
+            location that uses its currency, and its rounds here follow any change to the chama.
             {show !== 'own' && ` Converted at this month's rate, 1 ${ccy('NTD')} = ${rate} ${ccy('KES')}.`}
           </p>
         </div>

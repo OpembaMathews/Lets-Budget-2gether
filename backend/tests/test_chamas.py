@@ -62,6 +62,7 @@ def test_paying_rounds_to_the_treasurer(api):
     v = api.put(f"/api/chamas/{c['id']}/rounds/1", json={"paid": True, "paid_on": "2027-01-10"}).json()
     c = v["chamas"][0]
     assert c["paid_count"] == 1 and c["paid_in"] == "2500.00" and c["next_due"]["round"] == 2
+    assert c["rounds_left"] == 3 and c["still_to_pay"] == "7500.00"   # 4 rounds, 1 paid
     c = api.put(f"/api/chamas/{c['id']}/rounds/1", json={"paid": False}).json()["chamas"][0]
     assert c["paid_count"] == 0
     assert api.put(f"/api/chamas/{c['id']}/rounds/9", json={"paid": True}).status_code == 404
