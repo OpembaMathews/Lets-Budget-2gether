@@ -29,6 +29,15 @@ const KIND: { value: GoalKind; label: string }[] = [
 ]
 const CLOSED: GoalStatus[] = ['completed', 'cancelled']
 
+// How the list is grouped on screen. Priority stays one list across the open groups.
+const GROUPS: { status: GoalStatus; label: string; hint: string; box: string; head: string; dot: string }[] = [
+  { status: 'active', label: 'Active', hint: 'Being funded now', box: 'border-brand-300 bg-brand-50', head: 'text-brand-800', dot: 'bg-brand-600' },
+  { status: 'planning', label: 'Planning', hint: 'Still being worked out', box: 'border-sky-200 bg-sky-50', head: 'text-sky-800', dot: 'bg-sky-500' },
+  { status: 'on_hold', label: 'On hold', hint: 'Paused for now', box: 'border-amber-200 bg-amber-50', head: 'text-amber-800', dot: 'bg-amber-500' },
+  { status: 'completed', label: 'Completed', hint: 'Finished', box: 'border-lime-200 bg-lime-50', head: 'text-lime-800', dot: 'bg-leaf' },
+  { status: 'cancelled', label: 'Cancelled', hint: 'No longer planned', box: 'border-slate-200 bg-slate-50', head: 'text-slate-600', dot: 'bg-slate-400' },
+]
+
 function monthYear(iso: string | null): string {
   if (!iso) return ''
   const [y, m] = iso.split('-').map(Number)
@@ -44,6 +53,7 @@ export default function Goals(props: { month: MonthSummary; meta: Meta; onError:
   const [showClosed, setShowClosed] = useState(false)
   const [dragId, setDragId] = useState<number | null>(null)
   const [overId, setOverId] = useState<number | null>(null)
+  const [overGroup, setOverGroup] = useState<GoalStatus | null>(null)
 
   if (query.isLoading) return <p className="text-slate-500">Loading projects…</p>
   if (!query.data) return <p className="text-red-700">Could not load your projects.</p>
@@ -51,7 +61,54 @@ export default function Goals(props: { month: MonthSummary; meta: Meta; onError:
   // The summary cards lead with NTD, at the chosen month's rate.
   const rate = Number(view.month?.rate ?? 1) || 1
   const open = view.goals.filter((g) => !CLOSED.includes(g.status))
-  const closed = view.goals.filter((g) => CLOSED.includes(g.status))
+  const dragged = view.goals.find((g) => g.id === dragId) ?? null
+
+  const endDrag = () => {
+    setDragId(null)
+    setOverId(null)
+    setOverGroup(null)
+  }
+
+  // Drop the dragged project into `status`, just before or after `target` (a card), or at the end of
+  // that group (no target). The priority order is saved exactly as before; a new group also sets the status.
+  const drop = (status: GoalStatus, target: Goal | null) => {
+    const goal = dragged
+    endDrag()
+    if (!goal || goal.id === target?.id) return
+    const ids = open.map((x) => x.id).filter((id) => id !== goal.id)
+    if (!CLOSED.includes(status)) {
+      if (target) {
+        const from = open.findIndex((x) => x.id === goal.id)
+        const at = open.findIndex((x) => x.id === target.id)
+        const below = from !== -1 && from < at // dropping below when moving down
+        ids.splice(ids.indexOf(target.id) + (below ? 1 : 0), 0, goal.id)
+      } else {
+        const inGroup = open.filter((x) => x.status === status && x.id !== goal.id)
+        const from = open.findIndex((x) => x.id === goal.id)
+        const at = inGroup.length
+          ? ids.indexOf(inGroup[inGroup.length - 1].id) + 1 // after the group's last project
+          : from !== -1 ? from : ids.length // an empty group: keep its place in the priority order
+        ids.splice(at, 0, goal.id)
+      }
+    }
+    if (goal.status === status && target === null) return // dropped back on its own group: nothing moves
+    void run(async () => {
+      if (goal.status !== status) await api.updateGoal(month.id, goal.id, { status })
+      await api.orderGoals(month.id, ids)
+    })
+  }
+
+  const dragProps = (g: Goal) => ({
+    onDragStart: (e: React.DragEvent) => {
+      setDragId(g.id)
+      setOpenId(null)
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData('text/plain', String(g.id))
+      const card = (e.currentTarget as HTMLElement).closest('[data-goal-card]')
+      if (card) e.dataTransfer.setDragImage(card, 24, 24)
+    },
+    onDragEnd: endDrag,
+  })
 
   return (
     <div className="space-y-6">
@@ -104,84 +161,106 @@ export default function Goals(props: { month: MonthSummary; meta: Meta; onError:
 
       {adding && <NewGoal monthId={month.id} meta={meta} run={run} onDone={() => setAdding(false)} />}
 
-      <div className="space-y-3">
-        {open.length > 1 && (
+      <div className="space-y-4">
+        {view.goals.length > 0 && (
           <p className="text-xs text-slate-500">
-            Drag a project by its ⠿ handle to change its priority. Number 1 gets money first.
+            Drag a project by its ⠿ handle to change its priority. Number 1 gets money first, whichever group it is in.
+            Drop it in another group to change its status.
           </p>
         )}
-        {open.map((g, i) => (
-          <div
-            key={g.id}
-            onDragOver={(e) => {
-              if (dragId === null) return
-              e.preventDefault()
-              if (overId !== g.id) setOverId(g.id)
-            }}
-            onDrop={(e) => {
-              e.preventDefault()
-              if (dragId === null || dragId === g.id) return
-              const ids = open.map((x) => x.id).filter((id) => id !== dragId)
-              const from = open.findIndex((x) => x.id === dragId)
-              const to = ids.indexOf(g.id) + (from < i ? 1 : 0) // dropping below when moving down
-              ids.splice(to, 0, dragId)
-              setDragId(null)
-              setOverId(null)
-              void run(() => api.orderGoals(month.id, ids))
-            }}
-            className={
-              'rounded-xl transition ' +
-              (dragId === g.id ? 'opacity-40 ' : '') +
-              (overId === g.id && dragId !== null && dragId !== g.id ? 'ring-2 ring-brand-500 ring-offset-2' : '')
-            }
-          >
-            <GoalCard
-              goal={g}
-              position={i + 1}
-              view={view}
-              meta={meta}
-              monthId={month.id}
-              run={run}
-              isOpen={openId === g.id}
-              onToggle={() => setOpenId(openId === g.id ? null : g.id)}
-              onDragStart={(e) => {
-                setDragId(g.id)
-                setOpenId(null)
-                e.dataTransfer.effectAllowed = 'move'
-                e.dataTransfer.setData('text/plain', String(g.id))
-                const card = (e.currentTarget as HTMLElement).closest('[data-goal-card]')
-                if (card) e.dataTransfer.setDragImage(card, 24, 24)
-              }}
-              onDragEnd={() => {
-                setDragId(null)
-                setOverId(null)
-              }}
-            />
-          </div>
-        ))}
-        {open.length === 0 && <Card className="p-5 text-sm text-slate-600">No open projects. Add one above.</Card>}
+        {view.goals.length === 0 && <Card className="p-5 text-sm text-slate-600">No open projects. Add one above.</Card>}
+        {view.goals.length > 0 &&
+          GROUPS.map((grp) => {
+            const isClosed = CLOSED.includes(grp.status)
+            const goals = view.goals.filter((g) => g.status === grp.status)
+            // Completed and cancelled stay folded away, as before; while dragging they show a strip to drop on.
+            if (isClosed && goals.length === 0 && dragId === null) return null
+            const folded = isClosed && !showClosed && goals.length > 0
+            const target = dragged !== null && overGroup === grp.status && overId === null && dragged.status !== grp.status
+            return (
+              <section
+                key={grp.status}
+                onDragOver={(e) => {
+                  if (dragId === null) return
+                  e.preventDefault()
+                  if (overGroup !== grp.status) setOverGroup(grp.status)
+                  if (overId !== null) setOverId(null)
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  drop(grp.status, null)
+                }}
+                className={
+                  'rounded-2xl border p-3 transition ' + grp.box + (target ? ' ring-2 ring-brand-500 ring-offset-2' : '')
+                }
+              >
+                <div className="flex items-center gap-2 px-1 pb-2">
+                  <span className={'h-2.5 w-2.5 rounded-full ' + grp.dot} />
+                  <h2 className={'text-sm font-bold ' + grp.head}>{grp.label}</h2>
+                  <span className="num rounded-full bg-white/70 px-2 text-xs font-semibold text-slate-600">{goals.length}</span>
+                  <span className="text-xs text-slate-500">{grp.hint}</span>
+                  {isClosed && goals.length > 0 && dragId === null && (
+                    <button
+                      type="button"
+                      className="ml-auto text-xs font-semibold text-brand-700 hover:underline"
+                      onClick={() => setShowClosed((v) => !v)}
+                    >
+                      {showClosed ? 'Hide' : 'Show'}
+                    </button>
+                  )}
+                </div>
+                {folded && dragId !== null && (
+                  <p className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-center text-xs text-slate-500">
+                    Drop here to mark it {grp.label.toLowerCase()}
+                  </p>
+                )}
+                {!folded && (
+                  <div className="space-y-3">
+                    {goals.map((g) => (
+                      <div
+                        key={g.id}
+                        onDragOver={(e) => {
+                          if (dragId === null) return
+                          e.preventDefault()
+                          e.stopPropagation()
+                          if (overId !== g.id) setOverId(g.id)
+                          if (overGroup !== grp.status) setOverGroup(grp.status)
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          drop(grp.status, isClosed ? null : g)
+                        }}
+                        className={
+                          'rounded-xl transition ' +
+                          (dragId === g.id ? 'opacity-40 ' : '') +
+                          (overId === g.id && dragId !== null && dragId !== g.id ? 'ring-2 ring-brand-500 ring-offset-2' : '')
+                        }
+                      >
+                        <GoalCard
+                          goal={g}
+                          position={isClosed ? null : open.indexOf(g) + 1}
+                          view={view}
+                          meta={meta}
+                          monthId={month.id}
+                          run={run}
+                          isOpen={openId === g.id}
+                          onToggle={() => setOpenId(openId === g.id ? null : g.id)}
+                          {...dragProps(g)}
+                        />
+                      </div>
+                    ))}
+                    {goals.length === 0 && (
+                      <p className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-center text-xs text-slate-500">
+                        {dragId !== null ? `Drop here to mark it ${grp.label.toLowerCase()}` : `Nothing ${grp.label.toLowerCase()}`}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </section>
+            )
+          })}
       </div>
-
-      {closed.length > 0 && (
-        <div className="space-y-3">
-          <button type="button" className="text-sm font-semibold text-brand-700 hover:underline" onClick={() => setShowClosed((v) => !v)}>
-            {showClosed ? 'Hide' : 'Show'} {closed.length} completed or cancelled
-          </button>
-          {showClosed && closed.map((g) => (
-            <GoalCard
-              key={g.id}
-              goal={g}
-              position={null}
-              view={view}
-              meta={meta}
-              monthId={month.id}
-              run={run}
-              isOpen={openId === g.id}
-              onToggle={() => setOpenId(openId === g.id ? null : g.id)}
-            />
-          ))}
-        </div>
-      )}
     </div>
   )
 }
@@ -214,16 +293,16 @@ function GoalCard(props: {
   return (
     <Card className={closed ? 'opacity-80' : ''}>
       <div data-goal-card className="flex flex-wrap items-center gap-3 px-4 py-2.5">
-        {position !== null && (
+        {onDragStart && (
           <div
             draggable
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
-            title="Drag to change priority"
+            title={position !== null ? 'Drag to change priority or group' : 'Drag to another group'}
             className="flex cursor-grab select-none items-center gap-1 rounded-md px-1 py-1 text-slate-400 hover:bg-brand-50 hover:text-brand-700 active:cursor-grabbing"
           >
             <span className="text-lg leading-none">⠿</span>
-            <span className="num w-5 text-center text-sm font-bold text-brand-800">{position}</span>
+            {position !== null && <span className="num w-5 text-center text-sm font-bold text-brand-800">{position}</span>}
           </div>
         )}
         <button type="button" className="min-w-[200px] flex-1 text-left" onClick={onToggle}>
