@@ -465,16 +465,6 @@ function LineRow(props: {
               {line.is_core ? 'Core saving' : line.kind === 'saving' ? 'Saving' : 'Debt'}
             </span>
           )}
-          {line.kind === 'saving' && !line.is_core && !locked && (
-            <button
-              type="button"
-              title="Make this the core saving: the fixed amount taken first each month"
-              className="shrink-0 rounded px-1 text-[11px] text-slate-400 hover:text-brand-700"
-              onClick={() => void update({ is_core: true })}
-            >
-              make core
-            </button>
-          )}
         </div>
         {goalName && (
           <p className="truncate pl-2 text-xs font-semibold text-brand-700" title="This line's actual counts toward this project">

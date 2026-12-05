@@ -500,14 +500,14 @@ function SplitOrderCard(props: { run: Run }) {
   const current = query.data?.order
   const options: { value: SplitOrder; title: string; text: string }[] = [
     {
-      value: 'bills_first',
-      title: 'Bills first',
-      text: 'The first money in pays every KE and TW bill. Then the core saving, then extra savings, then projects in priority order.',
+      value: 'savings_first',
+      title: 'Savings first (recommended)',
+      text: "Each payment's savings percentage is put aside first, then bills are paid, then projects from the main wallet in priority order.",
     },
     {
-      value: 'savings_first',
-      title: 'Savings first',
-      text: 'Each payment puts the core saving and extra savings aside first, then pays bills, then projects.',
+      value: 'bills_first',
+      title: 'Bills first',
+      text: 'The first money in pays every KE and TW bill. Savings come from what is left, then projects in priority order.',
     },
   ]
   return (

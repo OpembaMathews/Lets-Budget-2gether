@@ -10,17 +10,19 @@ import Income from './Income'
 import Login from './Login'
 import MonthPlan from './MonthPlan'
 import Review from './Review'
+import Savings from './Savings'
 import Sends from './Sends'
 import Settings from './Settings'
 import Setup from './Setup'
 import { Button, ErrorBanner, Select } from './ui'
 
-type Page = 'dashboard' | 'plan' | 'income' | 'sends' | 'goals' | 'debts' | 'review' | 'history' | 'settings'
+type Page = 'dashboard' | 'plan' | 'income' | 'savings' | 'sends' | 'goals' | 'debts' | 'review' | 'history' | 'settings'
 
 const PAGES: [Page, string][] = [
   ['dashboard', 'Dashboard'],
   ['plan', 'Month plan'],
   ['income', 'Income'],
+  ['savings', 'Savings'],
   ['sends', 'Kenya sends'],
   ['goals', 'Projects & goals'],
   ['debts', 'Debts'],
@@ -195,9 +197,16 @@ function SignedInApp(props: { user: SignedInUser; onSignOut: () => Promise<void>
                 <MonthPlan monthId={monthId} meta={meta.data} onError={setError} />
               )}
               {page === 'dashboard' && meta.data && month && (
-                <Dashboard month={month} meta={meta.data} onError={setError} onAddIncome={() => setPage('income')} />
+                <Dashboard
+                  month={month}
+                  meta={meta.data}
+                  onError={setError}
+                  onAddIncome={() => setPage('income')}
+                  onOpenSavings={() => setPage('savings')}
+                />
               )}
               {page === 'income' && month && <Income month={month} onError={setError} />}
+              {page === 'savings' && month && <Savings month={month} onError={setError} />}
               {page === 'sends' && month && <Sends month={month} onError={setError} />}
               {page === 'goals' && month && meta.data && <Goals month={month} meta={meta.data} onError={setError} />}
               {page === 'debts' && month && meta.data && <Debts month={month} meta={meta.data} onError={setError} />}

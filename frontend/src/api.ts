@@ -270,6 +270,10 @@ export interface Goal {
   from_lines: Money
   from_savings: Money
   from_entries: Money
+  /** Leftovers from payments given straight to this project */
+  from_leftover: Money
+  /** Its share of the savings wallet this month */
+  savings_this_month: Money
   needed: Money
   percent: number | null
   spent: Money
@@ -325,6 +329,37 @@ export interface Chama {
     goal_name: string | null
     goal_currency: string | null
   }
+}
+
+/** The savings wallet: the percentage of each payment, plus leftovers saved. */
+export interface SavingsView {
+  month: { id: number; label: string; rate: string } | null
+  wallet: { saved: Record<string, Money>; kept: Record<string, Money>; shared: Record<string, Money> }
+  this_month: {
+    saved: Record<string, Money>
+    leftover_saved: Record<string, Money>
+    leftover_given: Record<string, Money>
+    free: Record<string, Money>
+  }
+  payments: {
+    arrival_id: number
+    source: string
+    date: string
+    currency_code: string
+    amount: Money
+    save_percent: Money | null
+    expected_saving: Money
+    saved: Money
+    bills: Money
+    projects: Money
+    left_over: Money
+    leftover_to: 'savings' | 'project' | null
+    leftover_goal_id: number | null
+    leftover_goal_name: string | null
+  }[]
+  shared: { id: number; name: string; currency_code: string; amount: Money; monthly_amount: Money | null; needed: Money }[]
+  savings_plan_projects: { id: number; name: string; currency_code: string; monthly_amount: Money | null; needed: Money; status: string }[]
+  suggestions: { id: number; name: string; currency_code: string; needed: Money; reason: string }[]
 }
 
 export interface GoalsView {
@@ -485,7 +520,7 @@ export interface SourceRow extends Source {
 /** One slice of a payment. `amount` is in the payment's currency. */
 export interface Slice {
   id: number
-  kind: 'core_saving' | 'savings' | 'essential' | 'flexible' | 'project' | 'free'
+  kind: 'core_saving' | 'savings' | 'essential' | 'flexible' | 'project' | 'leftover' | 'free'
   amount: Money
   budget_line_id: number | null
   line_amount: Money | null
@@ -651,6 +686,10 @@ export const api = {
   backToPlanning: (monthId: number) => request<IncomeView>('POST', `/months/${monthId}/back-to-planning`),
   recordArrival: (monthId: number, body: { source_id: number; amount: string; received_date: string; note?: string }) =>
     request<IncomeView>('POST', `/months/${monthId}/arrivals`, body),
+  savings: (monthId: number) => request<SavingsView>('GET', `/savings?month_id=${monthId}`),
+  /** Save a payment's leftover, give it to a project, or (null) keep it free to spend. */
+  setLeftover: (arrivalId: number, body: { to: 'savings' | 'project' | null; goal_id?: number | null }) =>
+    request<IncomeView>('PUT', `/arrivals/${arrivalId}/leftover`, body),
   resuggest: (arrivalId: number) => request<IncomeView>('POST', `/arrivals/${arrivalId}/resuggest`),
   setAllocations: (arrivalId: number, body: { kind: string; budget_line_id: number | null; amount: string }[]) =>
     request<IncomeView>('PUT', `/arrivals/${arrivalId}/allocations`, body),

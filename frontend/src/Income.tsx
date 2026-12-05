@@ -383,9 +383,10 @@ function RecordPayment(props: { view: IncomeView; month: MonthSummary; run: Run;
 const SECTIONS: { key: string; title: string; hint: string }[] = [
   { key: 'essential', title: 'Essential bills', hint: 'KE and TW bills that must be covered.' },
   { key: 'flexible', title: 'Flexible bills', hint: 'Paid after the essentials.' },
-  { key: 'core_saving', title: 'Core saving', hint: 'Your fixed monthly saving.' },
-  { key: 'savings', title: 'Extra savings', hint: "From this source's saving rule." },
-  { key: 'project', title: 'Projects', hint: 'In your project priority order.' },
+  { key: 'savings', title: 'Savings', hint: "Your savings plan: this source's percentage, taken first." },
+  { key: 'core_saving', title: 'Core saving', hint: 'The fixed saving of earlier months.' },
+  { key: 'project', title: 'Projects', hint: 'Paid from the main wallet, in your project priority order.' },
+  { key: 'leftover', title: 'Left over', hint: 'Saved or given to a project, as chosen on the Savings page.' },
 ]
 
 function SplitPanel(props: { arrival: Arrival; view: IncomeView; run: Run; onClose: () => void; locked: boolean }) {
@@ -507,7 +508,7 @@ function ConfirmedRow(props: { arrival: Arrival; locked: boolean; run: Run; isOp
   const { arrival: a, locked, run, isOpen, onToggle } = props
   const cur = a.currency_code
   const sum = (test: (s: Slice) => boolean) => a.allocations.filter(test).reduce((t, s) => t + Number(s.amount), 0)
-  const saved = sum((s) => s.kind === 'core_saving' || s.kind === 'savings' || s.kind === 'project')
+  const saved = sum((s) => s.kind === 'core_saving' || s.kind === 'savings' || s.kind === 'project' || s.kind === 'leftover')
   const here = sum((s) => (s.kind === 'essential' || s.kind === 'flexible') && s.line_currency === cur)
   const away = sum((s) => (s.kind === 'essential' || s.kind === 'flexible') && s.line_currency !== cur)
   const free = sum((s) => s.kind === 'free')
