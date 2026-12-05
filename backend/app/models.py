@@ -356,6 +356,11 @@ class Goal(Base):
     # Where its monthly amount comes from: a share of the savings taken from each payment
     # ("savings"), or a line in the month plan paid from income after the bills ("wallet").
     funding: Mapped[str] = mapped_column(String(8), default="savings", server_default="savings")
+    # A saving goal's target can follow the plan: this many months of essential bills (else `target`)
+    target_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Where a saving goal's money is kept
+    account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("account.id", ondelete="SET NULL", name="fk_goal_account"), nullable=True)
     # For a wallet project: the income that pays its monthly line
     paid_by_source_id: Mapped[int | None] = mapped_column(
         ForeignKey("income_source.id", ondelete="SET NULL", name="fk_goal_paid_by"), nullable=True)
@@ -395,6 +400,8 @@ class GoalEntry(Base):
     goal_id: Mapped[int] = mapped_column(ForeignKey("goal.id", ondelete="CASCADE"))
     entry_date: Mapped[date] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Money)
+    # "deposit": money put in by hand; "withdrawal": money taken out of a saving goal
+    kind: Mapped[str] = mapped_column(String(10), default="deposit", server_default="deposit")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     goal: Mapped[Goal] = relationship(back_populates="entries")

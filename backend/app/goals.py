@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session, selectinload
 from .actuals import line_actuals
 from .auth import get_db
 from .managed_lines import sync_open_months
-from .models import BAND, BudgetLine, Currency, Goal, GoalEntry, GoalItem, IncomeArrival, LineGroup, Location, Month
+from .models import BAND, Account, BudgetLine, Currency, Goal, GoalEntry, GoalItem, IncomeArrival, LineGroup, Location, Month
 from .services import convert
 from .split import jsonify
 from .types import to_money
@@ -64,6 +64,8 @@ class GoalIn(BaseModel):
     funded_from: str | None = Field(default=None, max_length=80)
     funding: Funding = "savings"
     paid_by_source_id: int | None = None
+    target_months: int | None = Field(default=None, ge=1, le=36)
+    account_id: int | None = None
     note: str | None = None
 
 
@@ -82,6 +84,8 @@ class GoalPatch(BaseModel):
     funded_from: str | None = Field(default=None, max_length=80)
     funding: Funding | None = None
     paid_by_source_id: int | None = None
+    target_months: int | None = Field(default=None, ge=1, le=36)
+    account_id: int | None = None
     note: str | None = None
 
 
@@ -109,6 +113,8 @@ class EntryIn(BaseModel):
     entry_date: date
     amount: Decimal = Field(gt=0)
     note: str | None = None
+    # "withdrawal": money taken out of a saving goal (it fills again from then on)
+    kind: Literal["deposit", "withdrawal"] = "deposit"
 
 
 # ---- figures --------------------------------------------------------------------
@@ -127,6 +133,18 @@ def goals_view(db: Session, month_id: int | None) -> dict:
     goals = db.scalars(
         select(Goal).options(selectinload(Goal.items), selectinload(Goal.entries)).order_by(Goal.rank, Goal.id)
     ).all()
+
+    # A saving goal's target can be months of essential bills: worked out from the chosen month's plan.
+    def essentials_in(code: str) -> Decimal:
+        if chosen is None:
+            return ZERO
+        return sum((convert(l.planned, l.currency_code, code, chosen.fx_rate_ntd_kes)
+                    for l in chosen.lines if l.priority == "essential" and not l.is_core), ZERO)
+    targets = {g.id: (to_money(essentials_in(g.currency_code) * g.target_months) if g.target_months else g.target)
+               for g in goals}
+    deposits = {g.id: sum((e.amount for e in g.entries if e.kind != "withdrawal"), ZERO) for g in goals}
+    withdrawals = {g.id: [e for e in g.entries if e.kind == "withdrawal"] for g in goals}
+    accounts = {a.id: a.name for a in db.scalars(select(Account))}
 
     # Funding from plan lines, month by month.
     per_goal_history: dict[int, list[dict]] = {g.id: [] for g in goals}
@@ -167,15 +185,18 @@ def goals_view(db: Session, month_id: int | None) -> dict:
     # went to projects on the savings plan, and what is still kept. Per currency, all months.
     wallet_saved: dict[str, Decimal] = {}
     wallet_kept: dict[str, Decimal] = {}
-    still_needed = {
-        g.id: g.target - g.opening_amount - per_goal_lines[g.id] - sum((e.amount for e in g.entries), ZERO)
-        for g in goals
-    }
+    still_needed = {g.id: targets[g.id] - g.opening_amount - per_goal_lines[g.id] - deposits[g.id] for g in goals}
+    refilled: set[int] = set()  # withdrawals already counted: a goal fills again from the month money left it
     unshared: dict[str, Decimal] = {}
     shared_this_month = ZERO
     # only projects on the savings plan share the savings; wallet ones have their own plan line
     open_goals = [g for g in goals if g.status in OPEN and g.monthly_amount and g.funding == "savings"]
     for m in months:
+        for g in goals:
+            for e in withdrawals[g.id]:
+                if e.id not in refilled and (e.entry_date.year, e.entry_date.month) <= (m.year, m.month):
+                    still_needed[g.id] += e.amount
+                    refilled.add(e.id)
         pool: dict[str, Decimal] = {}
         arrivals = db.scalars(
             select(IncomeArrival)
@@ -243,10 +264,21 @@ def goals_view(db: Session, month_id: int | None) -> dict:
 
     rows, totals = [], {}
     rate = chosen.fx_rate_ntd_kes if chosen else Decimal("1")
+    wallet_in_goals: dict[str, Decimal] = {}
+    wallet_to_projects: dict[str, Decimal] = {}
     for g in goals:
-        entries = sum((e.amount for e in g.entries), ZERO)
+        entries = deposits[g.id]
         funded = g.opening_amount + per_goal_lines[g.id] + from_savings[g.id] + from_leftover[g.id] + entries
-        needed = max(ZERO, g.target - funded)
+        withdrawn = sum((e.amount for e in withdrawals[g.id]), ZERO)
+        balance = funded - withdrawn  # a saving goal keeps its money until some is taken out
+        target = targets[g.id]
+        needed = max(ZERO, target - balance)
+        full = g.kind == "saving_goal" and target > 0 and balance >= target
+        if g.kind == "saving_goal" and g.status != "cancelled":
+            wallet_in_goals[g.currency_code] = wallet_in_goals.get(g.currency_code, ZERO) + balance
+        elif g.kind == "project" and from_savings[g.id] + from_leftover[g.id] > 0:
+            wallet_to_projects[g.currency_code] = (wallet_to_projects.get(g.currency_code, ZERO)
+                                                   + from_savings[g.id] + from_leftover[g.id])
         spent = sum((i.actual or ZERO for i in g.items), ZERO)
         estimate = sum((i.estimate for i in g.items), ZERO)
         this_month = sum((l["planned_in_goal_currency"] for l in chosen_lines[g.id]), ZERO)
@@ -284,20 +316,24 @@ def goals_view(db: Session, month_id: int | None) -> dict:
         history += per_goal_history[g.id]
         history += [{
             "when": e.entry_date.isoformat(), "sort": (e.entry_date.year, e.entry_date.month, e.entry_date.day),
-            "source": e.note or "One-off", "amount": e.amount, "entry_id": e.id,
+            "source": (f"Taken out: {e.note}" if e.note else "Taken out") if e.kind == "withdrawal" else (e.note or "One-off"),
+            "amount": -e.amount if e.kind == "withdrawal" else e.amount, "entry_id": e.id,
         } for e in g.entries]
         history.sort(key=lambda h: h.pop("sort"))
 
         rows.append({
             "id": g.id, "name": g.name, "kind": g.kind, "category": g.category, "currency_code": g.currency_code,
-            "target": g.target, "opening_amount": g.opening_amount, "monthly_amount": g.monthly_amount,
+            "target": target, "target_amount": g.target, "target_months": g.target_months,
+            "account_id": g.account_id, "account_name": accounts.get(g.account_id),
+            "balance": balance, "withdrawn": withdrawn, "full": full,
+            "opening_amount": g.opening_amount, "monthly_amount": g.monthly_amount,
             "start_date": g.start_date, "target_date": g.target_date,
             "months_planned": months_planned, "term": term, "suggested_monthly": suggested, "importance": g.importance, "status": g.status, "rank": g.rank,
             "funded_from": g.funded_from, "funding": g.funding, "paid_by_source_id": g.paid_by_source_id, "note": g.note,
             "funded": funded, "from_lines": per_goal_lines[g.id], "from_savings": from_savings[g.id],
             "from_entries": entries, "from_leftover": from_leftover[g.id],
             "savings_this_month": savings_this_month[g.id],
-            "needed": needed, "percent": round(float(funded / g.target * 100), 1) if g.target > 0 else None,
+            "needed": needed, "percent": round(float(balance / target * 100), 1) if target > 0 else None,
             "spent": spent, "estimate": estimate,
             "this_month": this_month, "pace": pace, "months_left": months_left,
             "finish": finish, "on_time": on_time,
@@ -309,8 +345,8 @@ def goals_view(db: Session, month_id: int | None) -> dict:
         })
         if g.status in OPEN:
             t = totals.setdefault(g.currency_code, {"target": ZERO, "funded": ZERO, "needed": ZERO, "this_month": ZERO})
-            t["target"] += g.target
-            t["funded"] += funded
+            t["target"] += target
+            t["funded"] += balance
             t["needed"] += needed
             t["this_month"] += this_month
 
@@ -327,6 +363,9 @@ def goals_view(db: Session, month_id: int | None) -> dict:
         "savings_unshared": unshared,
         "linkable_lines": linkable,
         "savings_wallet": {
+            # money still yours: unlabelled savings ("kept") plus what saving goals hold ("in_goals")
+            "in_goals": wallet_in_goals,
+            "to_projects": wallet_to_projects,
             "saved": wallet_saved,
             "kept": wallet_kept,
             "shared": {code: wallet_saved[code] - wallet_kept.get(code, ZERO) for code in wallet_saved},
@@ -341,6 +380,11 @@ def _goal(db: Session, goal_id: int) -> Goal:
     if goal is None:
         raise HTTPException(404, "Project not found")
     return goal
+
+
+def _account(db: Session, account_id: int | None) -> None:
+    if account_id is not None and db.get(Account, account_id) is None:
+        raise HTTPException(404, "Account not found")
 
 
 def _currency(db: Session, code: str) -> None:
@@ -367,6 +411,7 @@ def get_goals(month_id: int | None = None, db: Session = Depends(get_db)):
 @router.post("/goals", status_code=201)
 def create_goal(body: GoalIn, month_id: int | None = None, db: Session = Depends(get_db)):
     _currency(db, body.currency_code)
+    _account(db, body.account_id)
     goal = Goal(rank=(db.scalar(select(func.max(Goal.rank))) or 0) + 1, **body.model_dump())
     db.add(goal)
     db.flush()
@@ -383,7 +428,9 @@ def update_goal(goal_id: int, body: GoalPatch, month_id: int | None = None, db: 
     data = body.model_dump(exclude_unset=True)
     if data.get("currency_code") is not None:
         _currency(db, data["currency_code"])
-    clearable = {"category", "monthly_amount", "start_date", "target_date", "funded_from", "paid_by_source_id", "note"}
+    _account(db, data.get("account_id"))
+    clearable = {"category", "monthly_amount", "start_date", "target_date", "funded_from", "paid_by_source_id",
+                 "target_months", "account_id", "note"}
     for key, value in data.items():
         if value is not None or key in clearable:
             setattr(goal, key, value)
@@ -455,7 +502,14 @@ def delete_item(item_id: int, month_id: int | None = None, db: Session = Depends
 @router.post("/goals/{goal_id}/entries", status_code=201)
 def add_entry(goal_id: int, body: EntryIn, month_id: int | None = None, db: Session = Depends(get_db)):
     goal = _goal(db, goal_id)
-    goal.entries.append(GoalEntry(entry_date=body.entry_date, amount=to_money(body.amount), note=body.note))
+    if body.kind == "withdrawal":
+        if goal.kind != "saving_goal":
+            raise HTTPException(422, "Only a saving goal keeps money that can be taken out")
+        row = next(g for g in goals_view(db, month_id)["goals"] if g["id"] == goal_id)
+        if to_money(body.amount) > Decimal(row["balance"]):
+            raise HTTPException(422, f"{goal.name} holds {goal.currency_code} {Decimal(row['balance']):,.2f}")
+    goal.entries.append(GoalEntry(entry_date=body.entry_date, amount=to_money(body.amount), note=body.note,
+                                  kind=body.kind))
     db.commit()
     return goals_view(db, month_id)
 

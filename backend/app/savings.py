@@ -95,5 +95,12 @@ def get_savings(month_id: int | None = None, db: Session = Depends(get_db)):
              "needed": g["needed"], "status": g["status"]}
             for g in goals["goals"] if g["funding"] == "savings" and g["status"] in OPEN],
         "suggestions": _suggestions(goals["goals"]),
+        # saving goals are envelopes in the wallet: their money stays yours
+        "envelopes": [
+            {"id": g["id"], "name": g["name"], "currency_code": g["currency_code"], "balance": g["balance"],
+             "target": g["target"], "target_months": g["target_months"], "full": g["full"],
+             "account_name": g["account_name"], "monthly_amount": g["monthly_amount"], "status": g["status"],
+             "withdrawn": g["withdrawn"]}
+            for g in goals["goals"] if g["kind"] == "saving_goal" and g["status"] != "cancelled"],
         "today": date.today(),
     })

@@ -101,6 +101,15 @@ def balance_view(db: Session, month: Month) -> dict:
     rate = month.fx_rate_ntd_kes
     accounts = db.scalars(select(Account).order_by(Account.id)).all()
     checks = {c.account_id: c for c in db.scalars(select(BalanceCheck).where(BalanceCheck.month_id == month.id))}
+    # how much of each account's money belongs to saving goals kept there
+    from .goals import goals_view
+    in_goals: dict[int, Decimal] = {}
+    for g in goals_view(db, month.id)["goals"]:
+        if g["kind"] == "saving_goal" and g["account_id"] and g["status"] != "cancelled":
+            acc = db.get(Account, g["account_id"])
+            if acc is not None:
+                amount = convert(Decimal(g["balance"]), g["currency_code"], acc.currency_code, rate)
+                in_goals[acc.id] = in_goals.get(acc.id, ZERO) + amount
     entered: dict[str, Decimal] = {}
     rows = []
     for a in accounts:
@@ -108,7 +117,8 @@ def balance_view(db: Session, month: Month) -> dict:
         if not a.active and c is None:
             continue
         rows.append({"account_id": a.id, "name": a.name, "currency_code": a.currency_code, "kind": a.kind,
-                     "actual_balance": c.actual_balance if c else None, "note": c.note if c else None})
+                     "actual_balance": c.actual_balance if c else None, "note": c.note if c else None,
+                     "in_goals": in_goals.get(a.id, ZERO)})
         if c is not None:
             entered[a.currency_code] = entered.get(a.currency_code, ZERO) + c.actual_balance
 
