@@ -665,10 +665,8 @@ function RecipientsBox(props: { ctx: Ctx; recipients: { id: number; name: string
 function SavingsStep(props: { ctx: Ctx }) {
   const { ctx } = props
   const income = useQuery({ queryKey: ['setup-income', ctx.monthId], queryFn: () => api.income(ctx.monthId) })
-  const order = useQuery({ queryKey: ['setup-order'], queryFn: api.splitOrder })
   if (!income.data) return <p className="text-slate-500">Loading…</p>
   const sources = income.data.sources.filter((s) => s.active)
-  const chosen = order.data?.order ?? 'savings_first'
 
   return (
     <div className="space-y-4">
@@ -707,27 +705,13 @@ function SavingsStep(props: { ctx: Ctx }) {
       </Card>
 
       <Card className="p-4">
-        <h2 className="font-semibold text-brand-900">2. What gets paid first</h2>
-        <p className="mb-3 text-sm text-slate-600">When a payment is not enough for everything, which comes first?</p>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {(
-            [
-              ['savings_first', 'Savings first (recommended)', 'Each payment puts its savings aside first, then pays bills and projects.'],
-              ['bills_first', 'Bills first', 'Every bill is paid first. Savings come from what is left, then projects.'],
-            ] as const
-          ).map(([value, title, text]) => (
-            <label
-              key={value}
-              className={'flex cursor-pointer gap-2 rounded-lg border p-3 text-sm ' + (chosen === value ? 'border-brand-600 bg-brand-50' : 'border-slate-200')}
-            >
-              <input type="radio" name="split-order" className="mt-1 accent-brand-700" checked={chosen === value} onChange={() => void ctx.run(() => api.setSplitOrder(value))} />
-              <span>
-                <strong className="block text-brand-900">{title}</strong>
-                <span className="text-slate-600">{text}</span>
-              </span>
-            </label>
-          ))}
-        </div>
+        <h2 className="font-semibold text-brand-900">2. Which income pays which bills</h2>
+        <p className="text-sm text-slate-600">
+          Each payment puts its savings aside first, then pays only the bills you give it. On the Month plan, choose
+          which income pays each section (a single line can be paid by another). When a payment arrives, its own bills
+          are ticked for you; untick or add any. Nothing is paid that is not ticked, and what is left over is yours to
+          save or give to a project.
+        </p>
       </Card>
     </div>
   )

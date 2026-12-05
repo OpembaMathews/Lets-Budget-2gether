@@ -173,7 +173,9 @@ function PaymentRow(props: { p: SavingsView['payments'][number]; suggestions: Sa
 
       {left > 0 && !p.leftover_to && (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm">
-          <span className="text-amber-900">{money(left, cur)} is not used yet:</span>
+          <span className="text-amber-900" title="To pay a bill with it instead, tick the bill on this payment on the Income page">
+            {money(left, cur)} is not used yet:
+          </span>
           <Button onClick={() => void run(() => api.setLeftover(p.arrival_id, { to: 'savings' }))}>Add to savings</Button>
           {suggestions.length > 0 && (
             <>

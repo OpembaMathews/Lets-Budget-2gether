@@ -1,10 +1,11 @@
 // The month plan: every line by location and section, editable in place.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import { api, fmt, money, monthLabel, otherCurrency } from './api'
 import { ccy } from './api'
 import { ChamaPlan } from './ChamaPlan'
 import { ProjectPlan } from './ProjectPlan'
+import { WhoPays } from './WhoPays'
 import { TodayRate } from './TodayRate'
 import type { Group, Line, LineActual, LineKind, LineType, Location, Meta, MonthDetail, Priority, Total } from './api'
 import { Button, Card, EditBox, PhoneLabel, Select, Tabs } from './ui'
@@ -40,6 +41,9 @@ function locationActual(month: MonthDetail, location: Location): number {
     }, 0)
 }
 
+/** The income sources, so sections and lines can say which one pays them. */
+const SourcesContext = createContext<{ id: number; name: string }[]>([])
+
 /** The plan or its chamas; remembered on this device. */
 const TAB_KEY = 'plan-tab'
 
@@ -60,6 +64,8 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
   const query = useQuery({ queryKey: ['month', monthId], queryFn: () => api.month(monthId) })
   const goalsQuery = useQuery({ queryKey: ['goals', monthId], queryFn: () => api.goals(monthId) })
   const goalNames = new Map((goalsQuery.data?.goals ?? []).map((g) => [g.id, g.name]))
+  const sourcesQuery = useQuery({ queryKey: ['sources'], queryFn: api.sources })
+  const sources = (sourcesQuery.data ?? []).filter((s) => s.active).map((s) => ({ id: s.id, name: s.name }))
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [tab, setTab] = useState<'plan' | 'chamas' | 'projects'>(() => {
     const saved = localStorage.getItem(TAB_KEY)
@@ -107,74 +113,77 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
   const totals = month.totals
 
   return (
-    <div className="space-y-6">
-      <Header month={month} locked={locked} run={run} />
+    <SourcesContext.Provider value={sources}>
+      <div className="space-y-6">
+        <Header month={month} locked={locked} run={run} />
 
-      <Tabs
-        value={tab}
-        onChange={(key) => {
-          setTab(key)
-          localStorage.setItem(TAB_KEY, key)
-        }}
-        tabs={[
-          { key: 'plan', label: 'Plan', count: month.lines.filter((l) => !keptSections.has(l.group_id)).length },
-          { key: 'chamas', label: 'Chamas', count: month.lines.filter((l) => l.chama_id !== null).length },
-          { key: 'projects', label: 'Projects', count: month.lines.filter((l) => projectSections.has(l.group_id)).length },
-        ]}
-      />
+        <Tabs
+          value={tab}
+          onChange={(key) => {
+            setTab(key)
+            localStorage.setItem(TAB_KEY, key)
+          }}
+          tabs={[
+            { key: 'plan', label: 'Plan', count: month.lines.filter((l) => !keptSections.has(l.group_id)).length },
+            { key: 'chamas', label: 'Chamas', count: month.lines.filter((l) => l.chama_id !== null).length },
+            { key: 'projects', label: 'Projects', count: month.lines.filter((l) => projectSections.has(l.group_id)).length },
+          ]}
+        />
 
-      {tab === 'chamas' && <ChamaPlan month={month} rate={rate} />}
-      {tab === 'projects' && <ProjectPlan month={month} meta={meta} rate={rate} />}
+        {tab === 'chamas' && <ChamaPlan month={month} rate={rate} />}
+        {tab === 'projects' && <ProjectPlan month={month} meta={meta} rate={rate} />}
 
-      {tab === 'plan' && (
-        <>
-          <Summary month={month} meta={meta} />
+        {tab === 'plan' && (
+          <>
+            <Summary month={month} meta={meta} />
+            <WhoPays monthId={month.id} />
 
-          {totals.needs_review > 0 && !locked && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
-              <p className="text-sm text-amber-900">
-                <strong>{totals.needs_review}</strong> variable {totals.needs_review === 1 ? 'amount was' : 'amounts were'}{' '}
-                carried over{month.copied_from ? ` from ${month.copied_from}` : ''} as a suggestion. Change the ones that
-                differ this month, then confirm the rest.
-              </p>
-              <Button variant="ghost" onClick={() => run(() => api.confirmAll(month.id))}>
-                Confirm all
-              </Button>
-            </div>
-          )}
+            {totals.needs_review > 0 && !locked && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+                <p className="text-sm text-amber-900">
+                  <strong>{totals.needs_review}</strong> variable {totals.needs_review === 1 ? 'amount was' : 'amounts were'}{' '}
+                  carried over{month.copied_from ? ` from ${month.copied_from}` : ''} as a suggestion. Change the ones that
+                  differ this month, then confirm the rest.
+                </p>
+                <Button variant="ghost" onClick={() => run(() => api.confirmAll(month.id))}>
+                  Confirm all
+                </Button>
+              </div>
+            )}
 
-          {groupIds.length > 1 && (
-            <div className="-mb-3 flex justify-end">
-              <button
-                type="button"
-                className="rounded-md px-2 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50"
-                onClick={() => saveCollapsed(new Set(allCollapsed ? [] : groupIds))}
-              >
-                {allCollapsed ? 'Expand all sections' : 'Collapse all sections'}
-              </button>
-            </div>
-          )}
+            {groupIds.length > 1 && (
+              <div className="-mb-3 flex justify-end">
+                <button
+                  type="button"
+                  className="rounded-md px-2 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50"
+                  onClick={() => saveCollapsed(new Set(allCollapsed ? [] : groupIds))}
+                >
+                  {allCollapsed ? 'Expand all sections' : 'Collapse all sections'}
+                </button>
+              </div>
+            )}
 
-          {meta.locations.map((location) => (
-            <LocationBlock
-              key={location.id}
-              location={location}
-              month={month}
-              rate={rate}
-              locked={locked}
-              run={run}
-              goalNames={goalNames}
-              collapsed={collapsed}
-              onToggle={toggle}
-            />
-          ))}
+            {meta.locations.map((location) => (
+              <LocationBlock
+                key={location.id}
+                location={location}
+                month={month}
+                rate={rate}
+                locked={locked}
+                run={run}
+                goalNames={goalNames}
+                collapsed={collapsed}
+                onToggle={toggle}
+              />
+            ))}
 
-          {meta.locations.length === 0 && (
-            <Card className="p-6 text-sm text-slate-600">Add a location in Settings to start planning.</Card>
-          )}
-        </>
-      )}
-    </div>
+            {meta.locations.length === 0 && (
+              <Card className="p-6 text-sm text-slate-600">Add a location in Settings to start planning.</Card>
+            )}
+          </>
+        )}
+      </div>
+    </SourcesContext.Provider>
   )
 }
 
@@ -336,6 +345,8 @@ function GroupCard(props: {
   onToggle: () => void
 }) {
   const { group, location, month, rate, locked, run, goalNames, collapsed } = props
+  const sources = useContext(SourcesContext)
+  const payerName = sources.find((s) => s.id === group.paid_by_source_id)?.name
   const lines = month.lines.filter((l) => l.group_id === group.id)
   const toConfirm = locked ? 0 : lines.filter((l) => l.needs_review).length
   const total = month.totals.groups[group.id] ?? EMPTY
@@ -368,6 +379,11 @@ function GroupCard(props: {
                 {lines.length} line{lines.length === 1 ? '' : 's'}
               </span>
             )}
+            {collapsed && (
+              <span className={'text-xs ' + (payerName ? 'text-slate-500' : 'font-semibold text-amber-800')}>
+                · {payerName ? `paid by ${payerName}` : 'no income pays it'}
+              </span>
+            )}
             {collapsed && toConfirm > 0 && (
               <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
                 {toConfirm} to confirm
@@ -380,6 +396,22 @@ function GroupCard(props: {
         </button>
         {!collapsed && (
           <>
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-1.5 text-xs text-slate-600">
+              <span>Paid by</span>
+              <Select
+                ariaLabel={`Income that pays ${group.name}`}
+                disabled={locked}
+                className={'py-0.5 text-xs ' + (payerName ? '' : 'border-amber-400 bg-amber-50')}
+                value={group.paid_by_source_id === null ? '' : String(group.paid_by_source_id)}
+                options={[{ value: '', label: 'No income yet' }, ...sources.map((x) => ({ value: String(x.id), label: x.name }))]}
+                onChange={(v) => void run(() => api.updateGroup(group.id, { paid_by_source_id: v === '' ? null : Number(v) }))}
+              />
+              <span className="text-slate-500">
+                {payerName
+                  ? `New ${payerName} payments start with these bills ticked. A line below can be paid by another income.`
+                  : 'No payment pays these bills until you choose an income.'}
+              </span>
+            </div>
             <div className={HEAD_GRID + ' border-b border-slate-200 px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500'}>
               <span className="pl-2">Line</span>
               <span>Type</span>
@@ -418,6 +450,7 @@ function LineRow(props: {
   goalName?: string
 }) {
   const { line, actual, rate, locked, run, goalName } = props
+  const sources = useContext(SourcesContext)
   const planned = Number(line.planned)
   /** The core saving needs a reason before it can be reduced or removed. */
   const askReason = (action: string) =>
@@ -472,6 +505,25 @@ function LineRow(props: {
           </p>
         )}
         {line.note && <p className="truncate pl-2 text-xs text-slate-500" title={line.note}>{line.note}</p>}
+        {!locked && sources.length > 0 && (
+          <select
+            aria-label={`Income that pays ${line.name}`}
+            title="Which income pays this line"
+            className={
+              'ml-1 max-w-full rounded border-0 bg-transparent px-1 py-0 text-[11px] outline-none hover:bg-slate-100 focus:ring-1 focus:ring-brand-300 ' +
+              (line.paid_by_source_id !== null ? 'font-semibold text-brand-700' : 'text-slate-400')
+            }
+            value={line.paid_by_source_id === null ? '' : String(line.paid_by_source_id)}
+            onChange={(e) => void run(() => api.updateLine(line.id, { paid_by_source_id: e.target.value === '' ? null : Number(e.target.value) }))}
+          >
+            <option value="">paid like its section</option>
+            {sources.map((x) => (
+              <option key={x.id} value={String(x.id)}>
+                paid by {x.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       <Select

@@ -18,6 +18,15 @@ const FREQUENCY: { value: ChamaFrequency; label: string }[] = [
 ]
 const FREQ_SHORT: Record<ChamaFrequency, string> = { weekly: 'weekly', every_2_weeks: 'every 2 weeks', monthly: 'monthly' }
 
+/** The income sources, for "Paid by". */
+function useIncomeOptions() {
+  const q = useQuery({ queryKey: ['sources'], queryFn: api.sources })
+  return [
+    { value: '', label: 'No income yet (not paid until chosen)' },
+    ...(q.data ?? []).filter((x) => x.active).map((x) => ({ value: String(x.id), label: x.name })),
+  ]
+}
+
 const isOpen = (g: Goal) => g.status !== 'completed' && g.status !== 'cancelled'
 
 function day(iso: string | null): string {
@@ -201,6 +210,7 @@ function ChamaCard(props: { chama: Chama; month: MonthSummary; goals: Goal[]; me
 function ChamaDetail(props: { chama: Chama; month: MonthSummary; goals: Goal[]; meta: Meta; run: Run }) {
   const { chama: c, month, goals, meta, run } = props
   const save = (body: Parameters<typeof api.updateChama>[2]) => run(() => api.updateChama(month.id, c.id, body))
+  const incomes = useIncomeOptions()
   const locked = c.payout.received // the amount, members and turn stay as they were once the payout is in
 
   return (
@@ -263,6 +273,16 @@ function ChamaDetail(props: { chama: Chama; month: MonthSummary; goals: Goal[]; 
           />
         </label>
         <label className="col-span-2">
+          <span className={label}>Rounds paid by</span>
+          <Select
+            ariaLabel="Rounds paid by"
+            className="w-full py-1.5"
+            value={c.paid_by_source_id === null ? '' : String(c.paid_by_source_id)}
+            options={incomes}
+            onChange={(v) => save({ paid_by_source_id: v === '' ? null : Number(v) })}
+          />
+        </label>
+        <label className="col-span-2">
           <span className={label}>My payout goes to</span>
           <Select
             ariaLabel="My payout goes to"
@@ -314,6 +334,8 @@ function NewChama(props: { month: MonthSummary; meta: Meta; goals: Goal[]; run: 
   const [count, setCount] = useState('')
   const [turn, setTurn] = useState('')
   const [goalId, setGoalId] = useState('')
+  const [payer, setPayer] = useState('')
+  const incomes = useIncomeOptions()
 
   const problem = count === '' || turn === '' ? null : turnProblem(Number(count), Number(turn))
   const valid = name.trim() !== '' && Number(contribution) > 0 && start !== '' && count !== '' && turn !== '' && problem === null
@@ -354,6 +376,10 @@ function NewChama(props: { month: MonthSummary; meta: Meta; goals: Goal[]; run: 
         <label>
           <span className={label}>First round</span>
           <input aria-label="First round" type="date" className={box + ' w-full'} value={start} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label className="col-span-2">
+          <span className={label}>Rounds paid by</span>
+          <Select ariaLabel="Rounds paid by" className="w-full py-1.5" value={payer} options={incomes} onChange={setPayer} />
         </label>
         <label className="col-span-2">
           <span className={label}>My payout goes to</span>
@@ -401,6 +427,7 @@ function NewChama(props: { month: MonthSummary; meta: Meta; goals: Goal[]; run: 
                 member_count: Number(count),
                 my_turn: Number(turn),
                 payout_goal_id: goalId === '' ? null : Number(goalId),
+                paid_by_source_id: payer === '' ? null : Number(payer),
               }),
             ).then((ok) => ok && onDone())
           }

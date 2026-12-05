@@ -5,6 +5,7 @@ import { api, fmt, money } from './api'
 import { ccy } from './api'
 import type { Arrival, IncomeView, MonthSummary, Slice, SourceRow } from './api'
 import { monthLabel } from './api'
+import { BillChecklist } from './BillChecklist'
 import { useRun } from './hooks'
 import type { Run } from './hooks'
 import { Button, Card, EditBox, PhoneLabel, Select } from './ui'
@@ -417,6 +418,7 @@ function SplitPanel(props: { arrival: Arrival; view: IncomeView; run: Run; onClo
         </div>
         <p className="text-sm text-brand-100">Received {arrival.received_date}</p>
       </div>
+      <BillChecklist arrival={arrival} view={view} run={run} locked={locked} />
 
       {[...SECTIONS]
         // show the parts in the order this payment was shared out
@@ -535,7 +537,7 @@ function ConfirmedRow(props: { arrival: Arrival; locked: boolean; run: Run; isOp
           className={'ml-1 rounded-md px-2 py-1 text-sm ' + (isOpen ? 'bg-brand-100 text-brand-900' : 'text-brand-700 hover:bg-brand-50')}
           onClick={onToggle}
         >
-          {isOpen ? 'Hide split' : locked ? 'See split' : 'Adjust split'}
+          {isOpen ? 'Close' : locked ? 'See bills and split' : 'Bills and split'}
         </button>
         {!locked && (
           <button

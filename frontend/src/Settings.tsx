@@ -2,7 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, ccy, places } from './api'
-import type { AppAccount, Location, Meta, Recipient, SignedInUser, Source, SplitOrder } from './api'
+import type { AppAccount, Location, Meta, Recipient, SignedInUser, Source } from './api'
 import { RecoveryCode } from './Login'
 import { Button, Card, EditBox, Select } from './ui'
 
@@ -55,7 +55,6 @@ export default function Settings(props: { meta: Meta; user: SignedInUser; onErro
         <AddLocation currencyOptions={currencyOptions} run={run} />
       </Card>
 
-      <SplitOrderCard run={run} />
 
       <PasswordCard />
 
@@ -491,54 +490,6 @@ function Recipients(props: { run: Run }) {
           Add recipient
         </Button>
       </form>
-    </Card>
-  )
-}
-
-function SplitOrderCard(props: { run: Run }) {
-  const query = useQuery({ queryKey: ['split-order'], queryFn: api.splitOrder })
-  const current = query.data?.order
-  const options: { value: SplitOrder; title: string; text: string }[] = [
-    {
-      value: 'savings_first',
-      title: 'Savings first (recommended)',
-      text: "Each payment's savings percentage is put aside first, then bills are paid, then projects from the main wallet in priority order.",
-    },
-    {
-      value: 'bills_first',
-      title: 'Bills first',
-      text: 'The first money in pays every KE and TW bill. Savings come from what is left, then projects in priority order.',
-    },
-  ]
-  return (
-    <Card className="p-5">
-      <h2 className="text-lg font-bold text-brand-900">How each payment is shared out</h2>
-      <p className="mb-3 text-sm text-slate-600">
-        Changing this shares out the payments you have already recorded again, except splits you changed by hand.
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {options.map((o) => (
-          <label
-            key={o.value}
-            className={
-              'flex cursor-pointer gap-3 rounded-lg border p-3 ' +
-              (current === o.value ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50')
-            }
-          >
-            <input
-              type="radio"
-              name="split-order"
-              className="mt-1 accent-brand-700"
-              checked={current === o.value}
-              onChange={() => props.run(() => api.setSplitOrder(o.value))}
-            />
-            <span>
-              <span className="block font-semibold text-brand-900">{o.title}</span>
-              <span className="text-sm text-slate-600">{o.text}</span>
-            </span>
-          </label>
-        ))}
-      </div>
     </Card>
   )
 }

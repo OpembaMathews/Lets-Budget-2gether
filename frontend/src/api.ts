@@ -13,6 +13,8 @@ export interface Group {
   location_id: number
   sort_order: number
   usual_recipient_id: number | null
+  /** The income that pays this section's bills */
+  paid_by_source_id: number | null
   /** The app's own Chamas section; its lines follow your chamas */
   is_chama: boolean
   /** The app's own Projects section; its lines follow projects paid from the main wallet */
@@ -91,6 +93,8 @@ export interface Line {
   debt_id: number | null
   /** Set on the line the app keeps for a chama's rounds this month */
   chama_id: number | null
+  /** The income that pays this line, if not its section's */
+  paid_by_source_id: number | null
   note: string | null
   sort_order: number
 }
@@ -265,6 +269,8 @@ export interface Goal {
   rank: number
   funded_from: string | null
   funding: GoalFunding
+  /** For a wallet project: the income that pays its monthly line */
+  paid_by_source_id: number | null
   note: string | null
   funded: Money
   from_lines: Money
@@ -309,6 +315,7 @@ export interface Chama {
   end_date: string | null
   finished: boolean
   note: string | null
+  paid_by_source_id: number | null
   member_count: number
   my_turn: number
   rounds: ChamaRound[]
@@ -374,7 +381,6 @@ export interface GoalsView {
   linkable_lines: { line_id: number; name: string; kind: LineKind; where: string | null; currency_code: string; planned: Money }[]
 }
 
-export type SplitOrder = 'bills_first' | 'savings_first'
 
 export interface ReviewView {
   month_id: number
@@ -543,6 +549,8 @@ export interface Arrival {
   /** Changed by hand, so it is kept when other payments change. */
   adjusted: boolean
   allocations: Slice[]
+  /** The bills this payment pays; nothing else is paid from it */
+  paid_line_ids: number[]
   essentials_left?: Total
   reliable_after?: Total
 }
@@ -563,8 +571,39 @@ export interface Progress {
   covered: Total
 }
 
+/** A bill in the month, with the income that pays it. */
+export interface Bill {
+  id: number
+  name: string
+  currency_code: string
+  priority: Priority
+  planned: Money
+  covered: Money
+  group_id: number
+  group_name: string | null
+  location_name: string | null
+  paid_by_source_id: number | null
+  /** The line names its own income instead of following its section */
+  own_choice: boolean
+  chama_id: number | null
+  goal_id: number | null
+}
+
+/** What one income is asked to carry this month, in its own currency. */
+export interface Carry {
+  source_id: number
+  name: string
+  currency_code: string
+  expected: Money
+  saving: Money
+  bills: Money
+  spare: Money
+}
+
 export interface IncomeView {
   month_id: number
+  bills: Bill[]
+  carry: Carry[]
   status: 'planning' | 'active' | 'closed'
   shortfall_amount: Money | null
   shortfall_source: string | null
@@ -726,12 +765,12 @@ export const api = {
   chamas: (monthId: number) => request<{ chamas: Chama[] }>('GET', `/chamas?month_id=${monthId}`),
   createChama: (
     monthId: number,
-    body: { name: string; currency_code: string; contribution: string; frequency: ChamaFrequency; start_date: string; member_count: number; my_turn: number; payout_goal_id: number | null },
+    body: { name: string; currency_code: string; contribution: string; frequency: ChamaFrequency; start_date: string; member_count: number; my_turn: number; payout_goal_id: number | null; paid_by_source_id?: number | null },
   ) => request<{ chamas: Chama[] }>('POST', `/chamas?month_id=${monthId}`, body),
   updateChama: (
     monthId: number,
     id: number,
-    body: Partial<{ name: string; currency_code: string; contribution: string; frequency: ChamaFrequency; start_date: string; member_count: number; my_turn: number; payout_goal_id: number | null; finished: boolean; note: string | null }>,
+    body: Partial<{ name: string; currency_code: string; contribution: string; frequency: ChamaFrequency; start_date: string; member_count: number; my_turn: number; payout_goal_id: number | null; paid_by_source_id: number | null; finished: boolean; note: string | null }>,
   ) => request<{ chamas: Chama[] }>('PATCH', `/chamas/${id}?month_id=${monthId}`, body),
   setChamaRoundPaid: (monthId: number, id: number, round: number, paid: boolean) =>
     request<{ chamas: Chama[] }>('PUT', `/chamas/${id}/rounds/${round}?month_id=${monthId}`, { paid }),
@@ -742,8 +781,9 @@ export const api = {
   deleteChama: (monthId: number, id: number) => request<{ chamas: Chama[] }>('DELETE', `/chamas/${id}?month_id=${monthId}`),
 
   orderGoals: (monthId: number, ids: number[]) => request<GoalsView>('PUT', `/goals/order?month_id=${monthId}`, { ids }),
-  splitOrder: () => request<{ order: SplitOrder }>('GET', '/settings/split-order'),
-  setSplitOrder: (order: SplitOrder) => request<{ order: SplitOrder }>('PUT', '/settings/split-order', { order }),
+  /** Choose the bills a payment pays. Only these are paid; the rest of it is left over. */
+  setPaidLines: (arrivalId: number, lineIds: number[]) =>
+    request<IncomeView>('PUT', `/arrivals/${arrivalId}/lines`, { line_ids: lineIds }),
   /** Whether this budget still opens on the first-time set-up guide. */
   setup: () => request<{ pending: boolean }>('GET', '/settings/setup'),
   setSetup: (pending: boolean) => request<{ pending: boolean }>('PUT', '/settings/setup', { pending }),
@@ -808,7 +848,7 @@ export const api = {
   deleteLocation: (id: number) => request<void>('DELETE', `/locations/${id}`),
 
   createGroup: (body: { name: string; location_id: number }) => request<Group>('POST', '/groups', body),
-  updateGroup: (id: number, body: { name?: string; usual_recipient_id?: number | null }) =>
+  updateGroup: (id: number, body: { name?: string; usual_recipient_id?: number | null; paid_by_source_id?: number | null }) =>
     request<Group>('PATCH', `/groups/${id}`, body),
   deleteGroup: (id: number) => request<void>('DELETE', `/groups/${id}`),
 

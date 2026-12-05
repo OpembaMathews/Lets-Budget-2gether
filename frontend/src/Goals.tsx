@@ -415,6 +415,8 @@ function GoalDetail(props: {
   const { goal: g, view, meta, monthId, run, save } = props
   const cur = g.currency_code
   const label = 'mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500'
+  const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources })
+  const incomes = (sources.data ?? []).filter((x) => x.active).map((x) => ({ value: String(x.id), label: x.name }))
 
   return (
     <div className="space-y-5 border-t border-slate-200 bg-slate-50/60 px-4 py-4">
@@ -498,7 +500,22 @@ function GoalDetail(props: {
           <span className={label}>Funded by</span>
           <Select ariaLabel="Funded by" className="w-full py-1.5" value={g.funding} options={FUNDING} onChange={(v) => save({ funding: v as GoalFunding })} />
         </label>
-        <p className="col-span-2 self-end text-xs text-slate-500">{FUNDING_HELP[g.funding]}</p>
+        {g.funding === 'wallet' && (
+          <label>
+            <span className={label}>Paid by</span>
+            <Select
+              ariaLabel="Paid by"
+              className="w-full py-1.5"
+              value={g.paid_by_source_id === null ? '' : String(g.paid_by_source_id)}
+              options={[{ value: '', label: 'No income yet' }, ...incomes]}
+              onChange={(v) => save({ paid_by_source_id: v === '' ? null : Number(v) })}
+            />
+          </label>
+        )}
+        <p className="col-span-2 self-end text-xs text-slate-500">
+          {FUNDING_HELP[g.funding]}
+          {g.funding === 'wallet' && g.paid_by_source_id === null && ' Choose the income that pays it, or no payment will.'}
+        </p>
       </div>
       <div>
         <span className={label}>Notes</span>
