@@ -1,5 +1,6 @@
 """Phase 4 and debts: review, balance check, close and reopen, history, compare, export,
 debts, and extra savings shared to goals."""
+import calendar
 import io
 from decimal import Decimal
 
@@ -22,6 +23,16 @@ def api(client, session_factory):
 def first_month(api):
     months = api.get("/api/months").json()
     return min(months, key=lambda m: (m["year"], m["month"]))
+
+
+def next_month(m):
+    """The month after `m`, as the body for creating it (December rolls over to January)."""
+    return {"year": m["year"] + m["month"] // 12, "month": m["month"] % 12 + 1}
+
+
+def label(m):
+    """How the app names a month, e.g. "December 2026"."""
+    return f"{calendar.month_name[m['month']]} {m['year']}"
 
 
 def pay(api, month_id, name, amount, day="2026-11-05"):
@@ -59,7 +70,7 @@ def test_balance_check_compares_with_last_month(api):
     assert r["balances"]["has_previous"] is False
     assert r["balances"]["currencies"][0]["expected"] is None
 
-    dec = api.post("/api/months", json={"year": nov["year"], "month": nov["month"] + 1}).json()
+    dec = api.post("/api/months", json=next_month(nov)).json()
     api.post(f"/api/months/{dec['id']}/confirm-all")
     pay(api, dec["id"], "Main job", "12000", "2026-12-05")
     r = api.put(f"/api/months/{dec['id']}/balances", json={"account_id": taiwan, "actual_balance": "8000"}).json()
@@ -94,13 +105,13 @@ def test_closing_locks_the_month_and_reopening_needs_a_reason(api):
 def test_history_and_compare(api):
     nov = first_month(api)
     pay(api, nov["id"], "Main job", "12000")
-    dec = api.post("/api/months", json={"year": nov["year"], "month": nov["month"] + 1}).json()
+    dec = api.post("/api/months", json=next_month(nov)).json()
     shop = line(api, dec["id"], "Weekly shop")
     api.patch(f"/api/lines/{shop['id']}", json={"planned": "2500"})
     h = api.get("/api/history").json()
-    assert [m["label"] for m in h["months"]] == ["November 2026", "December 2026"]
+    assert [m["label"] for m in h["months"]] == [label(nov), label(next_month(nov))]
     assert h["months"][0]["income"] == {"NTD": "12000.00"} and h["months"][1]["income_kes"] == "0.00"
-    assert h["years"][0]["months"] == 2
+    assert sum(y["months"] for y in h["years"]) == 2
 
     c = api.get("/api/compare", params={"a": nov["id"], "b": dec["id"]}).json()
     row = next(l for l in c["lines"] if l["name"] == "Weekly shop")
@@ -127,7 +138,8 @@ def test_excel_export(api):
 # ---- debts ---------------------------------------------------------------------------
 
 def test_debt_balance_from_repayment_lines_and_entries(api):
-    mid = first_month(api)["id"]
+    first = first_month(api)
+    mid = first["id"]
     v = api.post("/api/debts", params={"month_id": mid}, json={
         "lender": "Fuliza", "currency_code": "KES", "starting_balance": "6000", "monthly_repayment": "2000"}).json()
     fuliza = v["debts"][0]
@@ -143,14 +155,15 @@ def test_debt_balance_from_repayment_lines_and_entries(api):
     fuliza = api.get("/api/debts", params={"month_id": mid}).json()["debts"][0]
     assert fuliza["repaid"] == "2000.00" and fuliza["balance"] == "4000.00" and fuliza["this_month"] == "2000.00"
     assert fuliza["months_left"] == 2
-    # November's repayment is made, so the two still to come are December and January
-    assert fuliza["clear_by"] == "2027-01-01"
+    # this month's repayment is made, so the last of the two still to come is two months ahead
+    after = next_month(next_month(first))
+    assert fuliza["clear_by"] == f"{after['year']}-{after['month']:02d}-01"
 
     # borrowing more and repaying by hand
     api.post(f"/api/debts/{fuliza['id']}/entries", params={"month_id": mid},
-             json={"entry_date": "2026-11-20", "kind": "borrowed", "amount": "1500", "note": "Fuliza top-up"})
+             json={"entry_date": f"{first['year']}-{first['month']:02d}-20", "kind": "borrowed", "amount": "1500", "note": "Fuliza top-up"})
     v = api.post(f"/api/debts/{fuliza['id']}/entries", params={"month_id": mid},
-                 json={"entry_date": "2026-11-25", "kind": "repaid", "amount": "500"}).json()
+                 json={"entry_date": f"{first['year']}-{first['month']:02d}-25", "kind": "repaid", "amount": "500"}).json()
     fuliza = v["debts"][0]
     assert fuliza["balance"] == "5000.00"
     assert [h["what"] for h in fuliza["history"]][-2:] == ["Fuliza top-up", "Repaid"]
