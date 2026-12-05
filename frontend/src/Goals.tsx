@@ -39,6 +39,8 @@ const GROUPS: { status: GoalStatus; label: string; hint: string; box: string; he
   { status: 'cancelled', label: 'Cancelled', hint: 'No longer planned', box: 'border-slate-200 bg-slate-50', head: 'text-slate-600', dot: 'bg-slate-400' },
 ]
 
+const SECTION_KEY = 'projects-section'
+
 function monthYear(iso: string | null): string {
   if (!iso) return ''
   const [y, m] = iso.split('-').map(Number)
@@ -55,6 +57,11 @@ export default function Goals(props: { month: MonthSummary; meta: Meta; onError:
   const [dragId, setDragId] = useState<number | null>(null)
   const [overId, setOverId] = useState<number | null>(null)
   const [overGroup, setOverGroup] = useState<GoalStatus | null>(null)
+  // Projects or chamas: one tap apart at the top of the page, and remembered between visits
+  const [section, setSection] = useState<'projects' | 'chamas'>(() =>
+    localStorage.getItem(SECTION_KEY) === 'chamas' ? 'chamas' : 'projects',
+  )
+  const chamas = useQuery({ queryKey: ['chamas', month.id], queryFn: () => api.chamas(month.id) })
 
   if (query.isLoading) return <p className="text-slate-500">Loading projects…</p>
   if (!query.data) return <p className="text-red-700">Could not load your projects.</p>
@@ -121,149 +128,188 @@ export default function Goals(props: { month: MonthSummary; meta: Meta; onError:
             project, and from one-off amounts you add.
           </p>
         </div>
-        <Button onClick={() => setAdding((a) => !a)}>{adding ? 'Close' : '+ New project or goal'}</Button>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-xl bg-brand-800 p-4 text-white shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wide text-brand-300">Still needed</p>
-          <p className="num mt-1 text-2xl font-bold">{money(Number(view.needed_kes) / rate, 'NTD')}</p>
-          <p className="num text-sm text-brand-100">≈ {money(view.needed_kes, 'KES')}</p>
-          <p className="text-sm text-brand-100">
-            across {view.open_count} open project{view.open_count === 1 ? '' : 's'} and goals
-          </p>
-        </div>
-        <Card className="p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">In {view.month?.label} plan</p>
-          <p className="num mt-1 text-2xl font-bold text-brand-900">{money(Number(view.this_month_kes) / rate, 'NTD')}</p>
-          <p className="num text-sm text-slate-500">≈ {money(view.this_month_kes, 'KES')}</p>
-          <p className="text-sm text-slate-500">from plan lines linked to a project</p>
-          {Number(view.savings_shared_kes) > 0 && (
-            <p className="num mt-1 text-sm text-leaf-dark">
-              + {money(Number(view.savings_shared_kes) / rate, 'NTD')} from extra savings
-            </p>
-          )}
-          {Object.entries(view.savings_unshared).map(([code, v]) => (
-            <p key={code} className="num text-xs text-slate-500">
-              {money(v, code)} of extra savings not given to a goal yet
-            </p>
-          ))}
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Funded so far</p>
-          {Object.keys(view.totals).length === 0 && <p className="num mt-1 text-lg font-bold text-brand-900">Nothing yet</p>}
-          {Object.entries(view.totals).map(([code, t]) => (
-            <p key={code} className="num mt-1 text-lg font-bold text-brand-900">
-              {fmt(t.funded)} <span className="text-sm font-normal text-slate-500">of {money(t.target, code)}</span>
-            </p>
-          ))}
-        </Card>
-      </div>
-
-      {adding && <NewGoal monthId={month.id} meta={meta} run={run} onDone={() => setAdding(false)} />}
-
-      <div className="space-y-4">
-        {view.goals.length > 0 && (
-          <p className="text-xs text-slate-500">
-            Drag a project by its ⠿ handle to change its priority. Number 1 gets money first: every Active project comes
-            before Planning, then On hold. Drop it in another group to change its status.
-          </p>
+        {section === 'projects' && (
+          <Button onClick={() => setAdding((a) => !a)}>{adding ? 'Close' : '+ New project or goal'}</Button>
         )}
-        {view.goals.length === 0 && <Card className="p-5 text-sm text-slate-600">No open projects. Add one above.</Card>}
-        {view.goals.length > 0 &&
-          GROUPS.map((grp) => {
-            const isClosed = CLOSED.includes(grp.status)
-            const goals = view.goals.filter((g) => g.status === grp.status)
-            // Completed and cancelled stay folded away, as before; while dragging they show a strip to drop on.
-            if (isClosed && goals.length === 0 && dragId === null) return null
-            const folded = isClosed && !showClosed && goals.length > 0
-            const target = dragged !== null && overGroup === grp.status && overId === null && dragged.status !== grp.status
-            return (
-              <section
-                key={grp.status}
-                onDragOver={(e) => {
-                  if (dragId === null) return
-                  e.preventDefault()
-                  if (overGroup !== grp.status) setOverGroup(grp.status)
-                  if (overId !== null) setOverId(null)
-                }}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  drop(grp.status, null)
-                }}
-                className={
-                  'rounded-2xl border p-3 transition ' + grp.box + (target ? ' ring-2 ring-brand-500 ring-offset-2' : '')
-                }
-              >
-                <div className="flex items-center gap-2 px-1 pb-2">
-                  <span className={'h-2.5 w-2.5 rounded-full ' + grp.dot} />
-                  <h2 className={'text-sm font-bold ' + grp.head}>{grp.label}</h2>
-                  <span className="num rounded-full bg-white/70 px-2 text-xs font-semibold text-slate-600">{goals.length}</span>
-                  <span className="text-xs text-slate-500">{grp.hint}</span>
-                  {isClosed && goals.length > 0 && dragId === null && (
-                    <button
-                      type="button"
-                      className="ml-auto text-xs font-semibold text-brand-700 hover:underline"
-                      onClick={() => setShowClosed((v) => !v)}
-                    >
-                      {showClosed ? 'Hide' : 'Show'}
-                    </button>
-                  )}
-                </div>
-                {folded && dragId !== null && (
-                  <p className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-center text-xs text-slate-500">
-                    Drop here to mark it {grp.label.toLowerCase()}
-                  </p>
-                )}
-                {!folded && (
-                  <div className="space-y-3">
-                    {goals.map((g) => (
-                      <div
-                        key={g.id}
-                        onDragOver={(e) => {
-                          if (dragId === null) return
-                          e.preventDefault()
-                          e.stopPropagation()
-                          if (overId !== g.id) setOverId(g.id)
-                          if (overGroup !== grp.status) setOverGroup(grp.status)
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          drop(grp.status, isClosed ? null : g)
-                        }}
-                        className={
-                          'rounded-xl transition ' +
-                          (dragId === g.id ? 'opacity-40 ' : '') +
-                          (overId === g.id && dragId !== null && dragId !== g.id ? 'ring-2 ring-brand-500 ring-offset-2' : '')
-                        }
-                      >
-                        <GoalCard
-                          goal={g}
-                          position={isClosed ? null : open.indexOf(g) + 1}
-                          view={view}
-                          meta={meta}
-                          monthId={month.id}
-                          run={run}
-                          isOpen={openId === g.id}
-                          onToggle={() => setOpenId(openId === g.id ? null : g.id)}
-                          {...dragProps(g)}
-                        />
-                      </div>
-                    ))}
-                    {goals.length === 0 && (
+      </div>
+
+      <div role="tablist" className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+        {(
+          [
+            ['projects', 'Projects & goals', view.open_count],
+            ['chamas', 'Chamas', chamas.data?.chamas.filter((c) => !c.finished).length ?? 0],
+          ] as const
+        ).map(([key, title, count]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={section === key}
+            onClick={() => {
+              setSection(key)
+              localStorage.setItem(SECTION_KEY, key)
+            }}
+            className={
+              'flex items-center gap-2 rounded-lg px-4 py-1.5 text-sm font-semibold transition ' +
+              (section === key ? 'bg-brand-700 text-white shadow-sm' : 'text-brand-800 hover:bg-brand-50')
+            }
+          >
+            {title}
+            <span
+              className={
+                'num rounded-full px-1.5 text-xs ' + (section === key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600')
+              }
+            >
+              {count}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {section === 'projects' && (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-xl bg-brand-800 p-4 text-white shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-wide text-brand-300">Still needed</p>
+              <p className="num mt-1 text-2xl font-bold">{money(Number(view.needed_kes) / rate, 'NTD')}</p>
+              <p className="num text-sm text-brand-100">≈ {money(view.needed_kes, 'KES')}</p>
+              <p className="text-sm text-brand-100">
+                across {view.open_count} open project{view.open_count === 1 ? '' : 's'} and goals
+              </p>
+            </div>
+            <Card className="p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">In {view.month?.label} plan</p>
+              <p className="num mt-1 text-2xl font-bold text-brand-900">{money(Number(view.this_month_kes) / rate, 'NTD')}</p>
+              <p className="num text-sm text-slate-500">≈ {money(view.this_month_kes, 'KES')}</p>
+              <p className="text-sm text-slate-500">from plan lines linked to a project</p>
+              {Number(view.savings_shared_kes) > 0 && (
+                <p className="num mt-1 text-sm text-leaf-dark">
+                  + {money(Number(view.savings_shared_kes) / rate, 'NTD')} from extra savings
+                </p>
+              )}
+              {Object.entries(view.savings_unshared).map(([code, v]) => (
+                <p key={code} className="num text-xs text-slate-500">
+                  {money(v, code)} of extra savings not given to a goal yet
+                </p>
+              ))}
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Funded so far</p>
+              {Object.keys(view.totals).length === 0 && <p className="num mt-1 text-lg font-bold text-brand-900">Nothing yet</p>}
+              {Object.entries(view.totals).map(([code, t]) => (
+                <p key={code} className="num mt-1 text-lg font-bold text-brand-900">
+                  {fmt(t.funded)} <span className="text-sm font-normal text-slate-500">of {money(t.target, code)}</span>
+                </p>
+              ))}
+            </Card>
+          </div>
+
+          {adding && <NewGoal monthId={month.id} meta={meta} run={run} onDone={() => setAdding(false)} />}
+
+          <div className="space-y-4">
+            {view.goals.length > 0 && (
+              <p className="text-xs text-slate-500">
+                Drag a project by its ⠿ handle to change its priority. Number 1 gets money first: every Active project comes
+                before Planning, then On hold. Drop it in another group to change its status.
+              </p>
+            )}
+            {view.goals.length === 0 && <Card className="p-5 text-sm text-slate-600">No open projects. Add one above.</Card>}
+            {view.goals.length > 0 &&
+              GROUPS.map((grp) => {
+                const isClosed = CLOSED.includes(grp.status)
+                const goals = view.goals.filter((g) => g.status === grp.status)
+                // Completed and cancelled stay folded away, as before; while dragging they show a strip to drop on.
+                if (isClosed && goals.length === 0 && dragId === null) return null
+                const folded = isClosed && !showClosed && goals.length > 0
+                const target = dragged !== null && overGroup === grp.status && overId === null && dragged.status !== grp.status
+                return (
+                  <section
+                    key={grp.status}
+                    onDragOver={(e) => {
+                      if (dragId === null) return
+                      e.preventDefault()
+                      if (overGroup !== grp.status) setOverGroup(grp.status)
+                      if (overId !== null) setOverId(null)
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      drop(grp.status, null)
+                    }}
+                    className={
+                      'rounded-2xl border p-3 transition ' + grp.box + (target ? ' ring-2 ring-brand-500 ring-offset-2' : '')
+                    }
+                  >
+                    <div className="flex items-center gap-2 px-1 pb-2">
+                      <span className={'h-2.5 w-2.5 rounded-full ' + grp.dot} />
+                      <h2 className={'text-sm font-bold ' + grp.head}>{grp.label}</h2>
+                      <span className="num rounded-full bg-white/70 px-2 text-xs font-semibold text-slate-600">{goals.length}</span>
+                      <span className="text-xs text-slate-500">{grp.hint}</span>
+                      {isClosed && goals.length > 0 && dragId === null && (
+                        <button
+                          type="button"
+                          className="ml-auto text-xs font-semibold text-brand-700 hover:underline"
+                          onClick={() => setShowClosed((v) => !v)}
+                        >
+                          {showClosed ? 'Hide' : 'Show'}
+                        </button>
+                      )}
+                    </div>
+                    {folded && dragId !== null && (
                       <p className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-center text-xs text-slate-500">
-                        {dragId !== null ? `Drop here to mark it ${grp.label.toLowerCase()}` : `Nothing ${grp.label.toLowerCase()}`}
+                        Drop here to mark it {grp.label.toLowerCase()}
                       </p>
                     )}
-                  </div>
-                )}
-              </section>
-            )
-          })}
-      </div>
+                    {!folded && (
+                      <div className="space-y-3">
+                        {goals.map((g) => (
+                          <div
+                            key={g.id}
+                            onDragOver={(e) => {
+                              if (dragId === null) return
+                              e.preventDefault()
+                              e.stopPropagation()
+                              if (overId !== g.id) setOverId(g.id)
+                              if (overGroup !== grp.status) setOverGroup(grp.status)
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              drop(grp.status, isClosed ? null : g)
+                            }}
+                            className={
+                              'rounded-xl transition ' +
+                              (dragId === g.id ? 'opacity-40 ' : '') +
+                              (overId === g.id && dragId !== null && dragId !== g.id ? 'ring-2 ring-brand-500 ring-offset-2' : '')
+                            }
+                          >
+                            <GoalCard
+                              goal={g}
+                              position={isClosed ? null : open.indexOf(g) + 1}
+                              view={view}
+                              meta={meta}
+                              monthId={month.id}
+                              run={run}
+                              isOpen={openId === g.id}
+                              onToggle={() => setOpenId(openId === g.id ? null : g.id)}
+                              {...dragProps(g)}
+                            />
+                          </div>
+                        ))}
+                        {goals.length === 0 && (
+                          <p className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-center text-xs text-slate-500">
+                            {dragId !== null ? `Drop here to mark it ${grp.label.toLowerCase()}` : `Nothing ${grp.label.toLowerCase()}`}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )
+              })}
+          </div>
+        </>
+      )}
 
-      <Chamas month={month} meta={meta} goals={view.goals} run={run} />
+      {section === 'chamas' && <Chamas month={month} meta={meta} goals={view.goals} run={run} />}
     </div>
   )
 }
