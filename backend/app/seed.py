@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import (
+    BAND,
     Account, AppSetting, BudgetLine, Currency, ExpectedIncome, Goal, GoalItem, IncomeSource, LineGroup, Location, Month,
     Recipient, SplitRule,
 )
@@ -184,7 +185,7 @@ def seed_goals_if_missing(db: Session) -> bool:
     if db.scalars(select(Currency)).first() is None:
         return False
     by_name = {}
-    for rank, row in enumerate(STARTER.goals, start=1):
+    for rank, row in enumerate(sorted(STARTER.goals, key=lambda r: BAND[r[9]]), start=1):  # status bands
         name, kind, category, currency, target, opening, monthly, when, importance, status, source, note = row
         goal = Goal(
             name=name, kind=kind, category=category, currency_code=currency, target=Decimal(target),

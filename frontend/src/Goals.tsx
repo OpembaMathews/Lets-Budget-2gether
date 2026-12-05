@@ -164,8 +164,8 @@ export default function Goals(props: { month: MonthSummary; meta: Meta; onError:
       <div className="space-y-4">
         {view.goals.length > 0 && (
           <p className="text-xs text-slate-500">
-            Drag a project by its ⠿ handle to change its priority. Number 1 gets money first, whichever group it is in.
-            Drop it in another group to change its status.
+            Drag a project by its ⠿ handle to change its priority. Number 1 gets money first: every Active project comes
+            before Planning, then On hold. Drop it in another group to change its status.
           </p>
         )}
         {view.goals.length === 0 && <Card className="p-5 text-sm text-slate-600">No open projects. Add one above.</Card>}

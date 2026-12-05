@@ -287,6 +287,11 @@ GOAL_STATUSES = ("planning", "active", "on_hold", "completed", "cancelled")
 IMPORTANCE = ("high", "medium", "low")
 
 
+# Projects' priority runs in bands: every active project gets money before any planning one, then
+# on hold; completed and cancelled come last. The order inside a band is the one the user dragged.
+BAND = {"active": 0, "planning": 1, "on_hold": 2, "completed": 3, "cancelled": 3}
+
+
 class Goal(Base):
     """A project (land, sewing machine, construction) or a savings goal (emergency fund).
 

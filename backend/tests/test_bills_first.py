@@ -96,9 +96,10 @@ def test_project_lines_are_funded_in_project_priority_order(api):
 
     v = pay(api, "Main job", "30000", "2026-11-05")   # bills, core and 20% leave about 2,580 NTD
     projects = [x for x in v["arrivals"][0]["allocations"] if x["kind"] == "project"]
-    assert [x["line_name"] for x in projects] == ["Land savings", "Business equipment"]
+    # land is first; the active Chama fund comes before the planning sewing machine
+    assert [x["line_name"] for x in projects] == ["Land savings", "Chama contribution", "Business equipment"]
     assert projects[0]["line_amount"] == "10000.00"            # land is funded in full first
-    assert D(projects[1]["line_amount"]) < D("10000")          # the sewing machine gets what is left
+    assert D(projects[-1]["line_amount"]) < D("10000")         # the sewing machine gets what is left
     assert "free" not in kinds(v["arrivals"][0])
     # project money counts as saved
     assert D(v["summary"]["savings_reserved"]["NTD"]) >= sum(D(x["amount"]) for x in projects)

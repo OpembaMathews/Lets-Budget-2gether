@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .actuals import line_actuals
 from .auth import get_db
-from .models import BudgetLine, Currency, Goal, GoalEntry, GoalItem, IncomeArrival, LineGroup, Location, Month
+from .models import BAND, BudgetLine, Currency, Goal, GoalEntry, GoalItem, IncomeArrival, LineGroup, Location, Month
 from .services import convert
 from .split import jsonify
 from .types import to_money
@@ -297,9 +297,9 @@ def _currency(db: Session, code: str) -> None:
 
 
 def _renumber(db: Session) -> list[Goal]:
-    """Keep ranks 1, 2, 3… with open goals first, then completed and cancelled ones."""
+    """Keep ranks 1, 2, 3… in bands: active, then planning, then on hold, then completed and cancelled."""
     goals = db.scalars(select(Goal).order_by(Goal.rank, Goal.id)).all()
-    ordered = [g for g in goals if g.status in OPEN] + [g for g in goals if g.status not in OPEN]
+    ordered = sorted(goals, key=lambda g: BAND[g.status])  # stable: keeps the order inside each band
     for i, g in enumerate(ordered, start=1):
         g.rank = i
     return ordered
@@ -357,7 +357,7 @@ def move_goal(goal_id: int, body: MoveIn, month_id: int | None = None, db: Sessi
     ordered = _renumber(db)
     i = next(n for n, g in enumerate(ordered) if g.id == goal_id)
     j = i - 1 if body.direction == "up" else i + 1
-    if 0 <= j < len(ordered):
+    if 0 <= j < len(ordered) and BAND[ordered[i].status] == BAND[ordered[j].status]:  # only within its band
         ordered[i].rank, ordered[j].rank = ordered[j].rank, ordered[i].rank
     db.commit()
     return goals_view(db, month_id)
@@ -428,7 +428,7 @@ def set_goal_order(body: OrderIn, month_id: int | None = None, db: Session = Dep
     for rank, goal in enumerate(ordered, start=1):
         goal.rank = rank
     db.flush()  # the session does not write changes on its own before the next query
-    _renumber(db)  # open ones stay ahead of completed and cancelled ones
+    _renumber(db)  # active, then planning, then on hold, then completed and cancelled
     db.flush()
     # project lines are funded in this order, so share out open months' payments again
     from .income import load_month
