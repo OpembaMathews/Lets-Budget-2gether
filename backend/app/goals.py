@@ -51,6 +51,7 @@ class GoalIn(BaseModel):
     target: Decimal = Field(default=Decimal("0"), ge=0)
     opening_amount: Decimal = Field(default=Decimal("0"), ge=0)
     monthly_amount: Decimal | None = Field(default=None, ge=0)
+    start_date: date | None = None
     target_date: date | None = None
     importance: Importance = "medium"
     status: Status = "planning"
@@ -66,6 +67,7 @@ class GoalPatch(BaseModel):
     target: Decimal | None = Field(default=None, ge=0)
     opening_amount: Decimal | None = Field(default=None, ge=0)
     monthly_amount: Decimal | None = Field(default=None, ge=0)
+    start_date: date | None = None
     target_date: date | None = None
     importance: Importance | None = None
     status: Status | None = None
@@ -230,6 +232,18 @@ def goals_view(db: Session, month_id: int | None) -> dict:
             start_next = 1 if this_month > 0 and given >= this_month else 0
             index = chosen.year * 12 + (chosen.month - 1) + months_left - 1 + start_next
             finish = date(index // 12, index % 12 + 1, 1)
+        # How long the project runs, start to finish, and what a month would need to finish on time
+        months_planned, term, suggested = None, None, None
+        if g.target_date:
+            end = g.target_date.year * 12 + g.target_date.month
+            if g.start_date:
+                months_planned = max(1, end - (g.start_date.year * 12 + g.start_date.month) + 1)
+                term = "short" if months_planned <= 2 else "long"
+            if needed > 0 and chosen is not None:
+                begin = chosen.year * 12 + chosen.month
+                if g.start_date:
+                    begin = max(begin, g.start_date.year * 12 + g.start_date.month)
+                suggested = Decimal(math.ceil(needed / max(1, end - begin + 1)))
         on_time = None
         if g.target_date and needed > 0:
             on_time = finish is not None and finish <= g.target_date
@@ -246,7 +260,8 @@ def goals_view(db: Session, month_id: int | None) -> dict:
         rows.append({
             "id": g.id, "name": g.name, "kind": g.kind, "category": g.category, "currency_code": g.currency_code,
             "target": g.target, "opening_amount": g.opening_amount, "monthly_amount": g.monthly_amount,
-            "target_date": g.target_date, "importance": g.importance, "status": g.status, "rank": g.rank,
+            "start_date": g.start_date, "target_date": g.target_date,
+            "months_planned": months_planned, "term": term, "suggested_monthly": suggested, "importance": g.importance, "status": g.status, "rank": g.rank,
             "funded_from": g.funded_from, "note": g.note,
             "funded": funded, "from_lines": per_goal_lines[g.id], "from_savings": from_savings[g.id],
             "from_entries": entries,
@@ -329,7 +344,7 @@ def update_goal(goal_id: int, body: GoalPatch, month_id: int | None = None, db: 
     data = body.model_dump(exclude_unset=True)
     if data.get("currency_code") is not None:
         _currency(db, data["currency_code"])
-    clearable = {"category", "monthly_amount", "target_date", "funded_from", "note"}
+    clearable = {"category", "monthly_amount", "start_date", "target_date", "funded_from", "note"}
     for key, value in data.items():
         if value is not None or key in clearable:
             setattr(goal, key, value)

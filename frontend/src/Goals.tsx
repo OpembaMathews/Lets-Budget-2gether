@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { api, fmt, money, MONTH_NAMES } from './api'
 import { ccy } from './api'
 import type { Goal, GoalKind, GoalStatus, GoalsView, Importance, Meta, MonthSummary } from './api'
+import Chamas from './Chamas'
 import { useRun } from './hooks'
 import type { Run } from './hooks'
 import { Button, Card, EditBox, Select } from './ui'
@@ -261,6 +262,8 @@ export default function Goals(props: { month: MonthSummary; meta: Meta; onError:
             )
           })}
       </div>
+
+      <Chamas month={month} meta={meta} goals={view.goals} run={run} />
     </div>
   )
 }
@@ -311,6 +314,17 @@ function GoalCard(props: {
             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">
               {g.kind === 'project' ? 'Project' : 'Savings goal'}
             </span>
+            {g.term && (
+              <span
+                title={`${g.months_planned} month${g.months_planned === 1 ? '' : 's'} from start to finish`}
+                className={
+                  'rounded px-1.5 py-0.5 text-[11px] font-semibold ' +
+                  (g.term === 'short' ? 'bg-sky-100 text-sky-800' : 'bg-violet-100 text-violet-800')
+                }
+              >
+                {g.term === 'short' ? 'Short' : 'Long-term'} · {g.months_planned} mo
+              </span>
+            )}
             {g.importance === 'high' && !closed && (
               <span className="rounded bg-brand-700 px-1.5 py-0.5 text-[11px] font-semibold text-white">High</span>
             )}
@@ -378,9 +392,29 @@ function GoalDetail(props: {
             onCommit={(v) => save({ monthly_amount: v })}
             className="border-slate-300 bg-white"
           />
+          {g.suggested_monthly !== null && Number(g.suggested_monthly) !== Number(g.monthly_amount ?? -1) && (
+            <button
+              type="button"
+              className="mt-1 text-left text-xs text-brand-700 hover:underline"
+              title="What is still needed, shared over the months left until the finish date"
+              onClick={() => void save({ monthly_amount: g.suggested_monthly })}
+            >
+              Use {money(g.suggested_monthly, cur)} a month to finish on time
+            </button>
+          )}
         </div>
         <label>
-          <span className={label}>Target date</span>
+          <span className={label}>Starts</span>
+          <input
+            aria-label="Start date"
+            type="date"
+            className={box + ' w-full'}
+            value={g.start_date ?? ''}
+            onChange={(e) => save({ start_date: e.target.value || null })}
+          />
+        </label>
+        <label>
+          <span className={label}>Finish by</span>
           <input
             aria-label="Target date"
             type="date"
@@ -687,9 +721,16 @@ function NewGoal(props: { monthId: number; meta: Meta; run: Run; onDone: () => v
   const [target, setTarget] = useState('')
   const [opening, setOpening] = useState('')
   const [monthly, setMonthly] = useState('')
+  const [start, setStart] = useState('')
   const [date, setDate] = useState('')
   const [importance, setImportance] = useState<Importance>('medium')
   const valid = name.trim() !== '' && Number(target) > 0
+  // Start to finish in months, and what a month would need, shown while filling the form in
+  const span =
+    start && date
+      ? Math.max(1, Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - (Number(start.slice(0, 4)) * 12 + Number(start.slice(5, 7))) + 1)
+      : null
+  const perMonth = span && Number(target) > 0 ? Math.ceil((Number(target) - (Number(opening) || 0)) / span) : null
   const label = 'mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500'
 
   return (
@@ -727,14 +768,34 @@ function NewGoal(props: { monthId: number; meta: Meta; run: Run; onDone: () => v
           <input aria-label="Monthly amount" className={box + ' num w-full text-right'} inputMode="decimal" placeholder="–" value={monthly} onChange={(e) => setMonthly(e.target.value)} />
         </label>
         <label>
-          <span className={label}>Target date</span>
-          <input aria-label="Target date" type="date" className={box + ' w-full'} value={date} onChange={(e) => setDate(e.target.value)} />
-        </label>
-        <label>
           <span className={label}>Importance</span>
           <Select ariaLabel="Importance" className="w-full py-1.5" value={importance} options={IMPORTANCE} onChange={(v) => setImportance(v as Importance)} />
         </label>
+        <label>
+          <span className={label}>Starts</span>
+          <input aria-label="Start date" type="date" className={box + ' w-full'} value={start} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label>
+          <span className={label}>Finish by</span>
+          <input aria-label="Target date" type="date" className={box + ' w-full'} value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
       </div>
+      {span !== null && (
+        <p className="mt-3 text-sm text-slate-600">
+          <span className="font-semibold text-brand-900">{span <= 2 ? 'Short project' : 'Long-term project'}</span>, {span} month
+          {span === 1 ? '' : 's'}
+          {perMonth !== null && perMonth > 0 && (
+            <>
+              {': '}about <span className="num font-semibold">{money(perMonth, currency)}</span> a month.{' '}
+              {monthly === '' && (
+                <button type="button" className="text-brand-700 hover:underline" onClick={() => setMonthly(String(perMonth))}>
+                  Use it as the monthly amount
+                </button>
+              )}
+            </>
+          )}
+        </p>
+      )}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" onClick={onDone}>
           Cancel
@@ -750,6 +811,7 @@ function NewGoal(props: { monthId: number; meta: Meta; run: Run; onDone: () => v
                 target,
                 opening_amount: opening || '0',
                 monthly_amount: monthly || null,
+                start_date: start || null,
                 target_date: date || null,
                 importance,
                 status: 'planning',

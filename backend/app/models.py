@@ -1,7 +1,8 @@
 """Tables. Phase 1: currency, account, location, line_group, month, budget_line.
 Phase 2: income_source, split_rule, expected_income, income_arrival, allocation.
 Phase 3: recipient, send, send_purpose.
-Projects and goals: goal, goal_item, goal_entry."""
+Projects and goals: goal, goal_item, goal_entry.
+Chamas (merry-go-rounds): chama, chama_member, chama_payment."""
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -310,6 +311,7 @@ class Goal(Base):
     # Money already put in before it was tracked here.
     opening_amount: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     monthly_amount: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)  # when saving for it starts
     target_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     importance: Mapped[str] = mapped_column(String(8), default="medium")
     status: Mapped[str] = mapped_column(String(12), default="planning")
@@ -434,3 +436,61 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     remember: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+CHAMA_FREQUENCIES = ("weekly", "every_2_weeks", "monthly")
+
+
+class Chama(Base):
+    """One cycle of a merry-go-round: each round every member pays the treasurer, and one member
+    receives it all. A new cycle is a new row, so members and amounts can change between cycles."""
+
+    __tablename__ = "chama"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    cycle: Mapped[int] = mapped_column(Integer, default=1)
+    currency_code: Mapped[str] = mapped_column(ForeignKey("currency.code"))
+    contribution: Mapped[Decimal] = mapped_column(Money)  # what each member pays each round
+    frequency: Mapped[str] = mapped_column(String(16), default="monthly")
+    start_date: Mapped[date] = mapped_column(Date)  # the first round
+    finished: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Where my payout goes when I receive it
+    payout_goal_id: Mapped[int | None] = mapped_column(ForeignKey("goal.id", ondelete="SET NULL"), nullable=True)
+    received_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    received_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("goal_entry.id", ondelete="SET NULL"), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    members: Mapped[list["ChamaMember"]] = relationship(
+        back_populates="chama", cascade="all, delete-orphan", order_by="ChamaMember.position")
+    payments: Mapped[list["ChamaPayment"]] = relationship(
+        back_populates="chama", cascade="all, delete-orphan", order_by="ChamaPayment.round")
+
+
+class ChamaMember(Base):
+    """A member, in turn order: position 1 receives in round 1."""
+
+    __tablename__ = "chama_member"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chama_id: Mapped[int] = mapped_column(ForeignKey("chama.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(80))
+    position: Mapped[int] = mapped_column(Integer)
+    is_me: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    chama: Mapped[Chama] = relationship(back_populates="members")
+
+
+class ChamaPayment(Base):
+    """My contribution for one round, paid to the treasurer."""
+
+    __tablename__ = "chama_payment"
+    __table_args__ = (UniqueConstraint("chama_id", "round", name="uq_chama_payment_round"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chama_id: Mapped[int] = mapped_column(ForeignKey("chama.id", ondelete="CASCADE"))
+    round: Mapped[int] = mapped_column(Integer)
+    paid_on: Mapped[date] = mapped_column(Date)
+
+    chama: Mapped[Chama] = relationship(back_populates="payments")

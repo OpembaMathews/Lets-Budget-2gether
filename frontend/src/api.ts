@@ -233,7 +233,14 @@ export interface Goal {
   target: Money
   opening_amount: Money
   monthly_amount: Money | null
+  start_date: string | null
   target_date: string | null
+  /** Start to finish, in months, when both are set */
+  months_planned: number | null
+  /** 1–2 months is short, 3 or more is long-term */
+  term: 'short' | 'long' | null
+  /** What a month needs from now to finish by the target date */
+  suggested_monthly: Money | null
   importance: Importance
   status: GoalStatus
   rank: number
@@ -255,6 +262,51 @@ export interface Goal {
   lines: GoalLine[]
   history: { when: string; source: string; amount: Money; entry_id?: number }[]
   items: GoalItem[]
+}
+
+export type ChamaFrequency = 'weekly' | 'every_2_weeks' | 'monthly'
+
+export interface ChamaRound {
+  round: number
+  date: string
+  receiver: string
+  is_me: boolean
+  paid: boolean
+  paid_on: string | null
+}
+
+export interface Chama {
+  id: number
+  name: string
+  cycle: number
+  currency_code: string
+  contribution: Money
+  frequency: ChamaFrequency
+  start_date: string
+  end_date: string | null
+  finished: boolean
+  note: string | null
+  members: { id: number; name: string; position: number; is_me: boolean }[]
+  rounds: ChamaRound[]
+  paid_count: number
+  paid_in: Money
+  next_due: ChamaRound | null
+  this_month: { rounds: number; amount: Money; unpaid: Money }
+  payout: {
+    amount: Money
+    round: number | null
+    date: string | null
+    received: boolean
+    received_on: string | null
+    goal_id: number | null
+    goal_name: string | null
+    goal_currency: string | null
+  }
+}
+
+export interface ChamaMemberIn {
+  name: string
+  is_me: boolean
 }
 
 export interface GoalsView {
@@ -613,6 +665,26 @@ export const api = {
   addGoalEntry: (monthId: number, id: number, body: { entry_date: string; amount: string; note?: string | null }) =>
     request<GoalsView>('POST', `/goals/${id}/entries?month_id=${monthId}`, body),
   deleteGoalEntry: (monthId: number, id: number) => request<GoalsView>('DELETE', `/goal-entries/${id}?month_id=${monthId}`),
+
+  chamas: (monthId: number) => request<{ chamas: Chama[] }>('GET', `/chamas?month_id=${monthId}`),
+  createChama: (
+    monthId: number,
+    body: { name: string; currency_code: string; contribution: string; frequency: ChamaFrequency; start_date: string; members: ChamaMemberIn[]; payout_goal_id: number | null },
+  ) => request<{ chamas: Chama[] }>('POST', `/chamas?month_id=${monthId}`, body),
+  updateChama: (
+    monthId: number,
+    id: number,
+    body: Partial<{ name: string; currency_code: string; contribution: string; frequency: ChamaFrequency; start_date: string; payout_goal_id: number | null; finished: boolean; note: string | null }>,
+  ) => request<{ chamas: Chama[] }>('PATCH', `/chamas/${id}?month_id=${monthId}`, body),
+  setChamaMembers: (monthId: number, id: number, members: ChamaMemberIn[]) =>
+    request<{ chamas: Chama[] }>('PUT', `/chamas/${id}/members?month_id=${monthId}`, { members }),
+  setChamaRoundPaid: (monthId: number, id: number, round: number, paid: boolean) =>
+    request<{ chamas: Chama[] }>('PUT', `/chamas/${id}/rounds/${round}?month_id=${monthId}`, { paid }),
+  setChamaReceived: (monthId: number, id: number, received: boolean) =>
+    request<{ chamas: Chama[] }>('PUT', `/chamas/${id}/payout?month_id=${monthId}`, { received }),
+  nextChamaCycle: (monthId: number, id: number) =>
+    request<{ chamas: Chama[] }>('POST', `/chamas/${id}/next-cycle?month_id=${monthId}`, {}),
+  deleteChama: (monthId: number, id: number) => request<{ chamas: Chama[] }>('DELETE', `/chamas/${id}?month_id=${monthId}`),
 
   orderGoals: (monthId: number, ids: number[]) => request<GoalsView>('PUT', `/goals/order?month_id=${monthId}`, { ids }),
   splitOrder: () => request<{ order: SplitOrder }>('GET', '/settings/split-order'),
