@@ -88,6 +88,7 @@ def _wanted_lines(db: Session, month: Month) -> dict[tuple[str, int], dict]:
             "currency_code": chama.currency_code, "line_type": "one_off", "kind": "expense",
             "priority": "essential", "planned": chama.contribution * len(due), "weekly_amount": None,
             "needs_review": False, "note": note, "sort_order": 10000 + order, "chama_id": chama.id, "goal_id": None,
+            "paid_by_source_id": chama.paid_by_source_id,
         }
 
     goals = db.scalars(select(Goal).where(Goal.funding == "wallet", Goal.status == "active")
@@ -101,7 +102,7 @@ def _wanted_lines(db: Session, month: Month) -> dict[tuple[str, int], dict]:
             "name": goal.name, "currency_code": goal.currency_code, "line_type": "one_off", "kind": "saving",
             "priority": "flexible", "planned": goal.monthly_amount, "weekly_amount": None, "needs_review": False,
             "note": f"From your main wallet, after the bills{finish}", "sort_order": 20000 + goal.rank,
-            "chama_id": None, "goal_id": goal.id,
+            "chama_id": None, "goal_id": goal.id, "paid_by_source_id": goal.paid_by_source_id,
         }
     return wanted
 

@@ -81,10 +81,10 @@ def test_no_line_in_a_month_without_rounds(api):
     assert chama_lines(month(api)) == []
 
 
-def test_income_pays_the_chama_before_savings(api):
+def test_the_income_it_is_given_to_pays_the_chama(api):
     m = month(api)
-    c = chama(api, m)
     src = next(s for s in api.get(f"/api/months/{m['id']}/income").json()["sources"] if s["name"] == "Main job")
+    c = chama(api, m, paid_by_source_id=src["id"])
     v = api.post(f"/api/months/{m['id']}/arrivals",
                  json={"source_id": src["id"], "amount": "50000", "received_date": day(m, 5)}).json()
     line_id = chama_lines(month(api))[0]["id"]

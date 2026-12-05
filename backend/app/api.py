@@ -10,7 +10,9 @@ from .actuals import line_actuals
 from .auth import get_db
 from .managed_lines import sync_month
 from .profile import get_profile
-from .models import Account, BudgetLine, Currency, Debt, ExpectedIncome, Goal, LineGroup, Location, Month, Recipient
+from .models import (
+    Account, BudgetLine, Currency, Debt, ExpectedIncome, Goal, IncomeSource, LineGroup, Location, Month, Recipient,
+)
 from .services import (
     copy_forward,
     month_totals,
@@ -180,9 +182,11 @@ def update_group(group_id: int, body: schemas.GroupPatch, db: Session = Depends(
         _get(db, Location, data["location_id"], "Location")
     if data.get("usual_recipient_id") is not None:
         _get(db, Recipient, data["usual_recipient_id"], "Recipient")
+    if data.get("paid_by_source_id") is not None:
+        _get(db, IncomeSource, data["paid_by_source_id"], "Income source")
     for key, value in data.items():
-        # the usual recipient may be cleared; the other fields cannot be null
-        if value is not None or key == "usual_recipient_id":
+        # the usual recipient and the paying income may be cleared; the other fields cannot be null
+        if value is not None or key in ("usual_recipient_id", "paid_by_source_id"):
             setattr(group, key, value)
     db.commit()
     db.refresh(group)
@@ -346,6 +350,8 @@ def update_line(line_id: int, body: schemas.LinePatch, db: Session = Depends(get
         _get(db, Recipient, data["recipient_id"], "Recipient")
     if data.get("debt_id") is not None:
         _get(db, Debt, data["debt_id"], "Debt")
+    if data.get("paid_by_source_id") is not None:
+        _get(db, IncomeSource, data["paid_by_source_id"], "Income source")
     if data.get("currency_code") is not None:
         _require_currency(db, data["currency_code"])
 
@@ -361,7 +367,7 @@ def update_line(line_id: int, body: schemas.LinePatch, db: Session = Depends(get
     for key, value in data.items():
         # these may be cleared; the other fields cannot be null
         if value is None and key not in ("weekly_amount", "note", "destination_account_id", "actual", "goal_id",
-                                         "recipient_id", "debt_id"):
+                                         "recipient_id", "debt_id", "paid_by_source_id"):
             continue
         setattr(line, key, value)
     if line.weekly_amount is not None:
@@ -378,7 +384,7 @@ def update_line(line_id: int, body: schemas.LinePatch, db: Session = Depends(get
     if amount_changed and "needs_review" not in data:
         line.needs_review = False  # editing the amount confirms it
 
-    if set(data) - {"name", "note", "needs_review", "goal_id", "recipient_id", "debt_id"}:  # anything that changes who gets funded
+    if set(data) - {"name", "note", "needs_review", "goal_id", "recipient_id", "debt_id", "paid_by_source_id"}:  # anything that changes who gets funded
         _resplit(db, month.id)
     db.commit()
     db.refresh(line)

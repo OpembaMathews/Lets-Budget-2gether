@@ -122,4 +122,8 @@ SAMPLE = Starter(
         ],
     },
     linked_lines={"Chama contribution": "Chama fund"},
+    paid_by={
+        "Living costs": "Main job", "Household": "Main job", "Utilities & Giving": "Main job", "Parents": "Main job",
+        "School": "Part-time job", "Savings": "Part-time job",
+    },
 )

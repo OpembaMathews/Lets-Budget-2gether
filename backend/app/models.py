@@ -67,6 +67,9 @@ class LineGroup(Base):
         ForeignKey("recipient.id", ondelete="SET NULL"), nullable=True
     )
 
+    # The income that pays this section's bills (a line can say otherwise)
+    paid_by_source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_source.id", ondelete="SET NULL", name="fk_line_group_paid_by"), nullable=True)
     # The app's own "Chamas" section in a location; its lines follow the chamas
     is_chama: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # The app's own "Projects" section; its lines follow projects paid from the main wallet
@@ -135,7 +138,10 @@ class BudgetLine(Base):
     recipient_id: Mapped[int | None] = mapped_column(ForeignKey("recipient.id", ondelete="SET NULL"), nullable=True)
     # The debt this line repays. Its actual counts as a repayment.
     debt_id: Mapped[int | None] = mapped_column(ForeignKey("debt.id", ondelete="SET NULL"), nullable=True)
-    # Set on the line the app keeps for a chama's rounds in this month (see chama_plan.py)
+    # The income that pays this line, if not its section's (kept lines take it from their chama or project)
+    paid_by_source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_source.id", ondelete="SET NULL", name="fk_budget_line_paid_by"), nullable=True)
+    # Set on the line the app keeps for a chama's rounds in this month (see managed_lines.py)
     chama_id: Mapped[int | None] = mapped_column(ForeignKey("chama.id", ondelete="SET NULL"), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
@@ -220,6 +226,19 @@ class IncomeArrival(Base):
     allocations: Mapped[list["Allocation"]] = relationship(
         back_populates="arrival", cascade="all, delete-orphan", order_by="Allocation.id"
     )
+    # The bills this payment pays, ticked by the user (pre-ticked from its income's bills when added)
+    paid_lines: Mapped[list["ArrivalLine"]] = relationship(cascade="all, delete-orphan")
+
+
+class ArrivalLine(Base):
+    """A bill one payment pays. Nothing is paid that is not ticked."""
+
+    __tablename__ = "arrival_line"
+    __table_args__ = (UniqueConstraint("arrival_id", "budget_line_id", name="uq_arrival_line"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    arrival_id: Mapped[int] = mapped_column(ForeignKey("income_arrival.id", ondelete="CASCADE"))
+    budget_line_id: Mapped[int] = mapped_column(ForeignKey("budget_line.id", ondelete="CASCADE"))
 
 
 class Allocation(Base):
@@ -337,6 +356,9 @@ class Goal(Base):
     # Where its monthly amount comes from: a share of the savings taken from each payment
     # ("savings"), or a line in the month plan paid from income after the bills ("wallet").
     funding: Mapped[str] = mapped_column(String(8), default="savings", server_default="savings")
+    # For a wallet project: the income that pays its monthly line
+    paid_by_source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_source.id", ondelete="SET NULL", name="fk_goal_paid_by"), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     items: Mapped[list["GoalItem"]] = relationship(
@@ -476,6 +498,9 @@ class Chama(Base):
     member_count: Mapped[int] = mapped_column(Integer)  # one round per member
     my_turn: Mapped[int] = mapped_column(Integer)  # the round in which I receive
     finished: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The income that pays the rounds
+    paid_by_source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_source.id", ondelete="SET NULL", name="fk_chama_paid_by"), nullable=True)
     # Where my payout goes when I receive it
     payout_goal_id: Mapped[int | None] = mapped_column(ForeignKey("goal.id", ondelete="SET NULL"), nullable=True)
     received_on: Mapped[date | None] = mapped_column(Date, nullable=True)

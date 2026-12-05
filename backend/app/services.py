@@ -130,6 +130,7 @@ def copy_forward(source: Month, target: Month) -> int:
                 goal_id=line.goal_id,
                 recipient_id=line.recipient_id,
                 debt_id=line.debt_id,
+                paid_by_source_id=line.paid_by_source_id,
                 note=line.note,
                 sort_order=line.sort_order,
             )

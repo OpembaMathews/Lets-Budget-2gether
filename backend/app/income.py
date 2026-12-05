@@ -10,10 +10,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from .auth import get_db
 from .models import (
-    Allocation, AppSetting, BudgetLine, Currency, ExpectedIncome, Goal, IncomeArrival, IncomeSource, Month, SplitRule,
+    Allocation, AppSetting, ArrivalLine, BudgetLine, Currency, ExpectedIncome, Goal, IncomeArrival, IncomeSource, Month, SplitRule,
 )
 from .services import convert
-from .split import income_view, line_coverage, plan_fit, resplit_month, split_order, store_slices, suggest_split
+from .split import default_paid_lines, income_view, line_coverage, plan_fit, resplit_month, store_slices
 from .types import to_money
 
 router = APIRouter(prefix="/api")
@@ -82,6 +82,7 @@ def load_month(db: Session, month_id: int) -> Month:
             selectinload(Month.expected).selectinload(ExpectedIncome.source).selectinload(IncomeSource.rule),
             selectinload(Month.arrivals).selectinload(IncomeArrival.allocations),
             selectinload(Month.arrivals).selectinload(IncomeArrival.source).selectinload(IncomeSource.rule),
+            selectinload(Month.arrivals).selectinload(IncomeArrival.paid_lines),
         )
         .execution_options(populate_existing=True)
     )
@@ -239,6 +240,9 @@ def record_arrival(month_id: int, body: ArrivalIn, db: Session = Depends(get_db)
     )
     arrival.source = source
     month.arrivals.append(arrival)
+    # it starts with its income's bills ticked, as far as it reaches; the user can change them
+    for line_id in default_paid_lines(month, arrival, line_coverage(month)):
+        arrival.paid_lines.append(ArrivalLine(budget_line_id=line_id))
     resplit_month(month)
     if month.status == "planning":
         fit = plan_fit(month)
@@ -255,6 +259,36 @@ def resuggest(arrival_id: int, db: Session = Depends(get_db)):
     _open(month)
     arrival = next(a for a in month.arrivals if a.id == arrival_id)
     arrival.adjusted = False
+    # tick its income's bills again, leaving out what this payment itself had funded
+    arrival.paid_lines.clear()
+    db.flush()
+    for line_id in default_paid_lines(month, arrival, line_coverage(month, exclude_arrival_id=arrival.id)):
+        arrival.paid_lines.append(ArrivalLine(budget_line_id=line_id))
+    resplit_month(month)
+    db.commit()
+    return _view(db, month.id)
+
+
+class PaidLinesIn(BaseModel):
+    line_ids: list[int]
+
+
+@router.put("/arrivals/{arrival_id}/lines")
+def set_paid_lines(arrival_id: int, body: PaidLinesIn, db: Session = Depends(get_db)):
+    """Choose the bills this payment pays. Only these are paid; the rest of it is left over."""
+    arrival = _arrival(db, arrival_id)
+    month = load_month(db, arrival.month_id)
+    _open(month)
+    arrival = next(a for a in month.arrivals if a.id == arrival_id)
+    in_month = {l.id for l in month.lines}
+    if any(i not in in_month for i in body.line_ids):
+        raise HTTPException(422, "A bill is not in this month")
+    arrival.paid_lines.clear()
+    db.flush()
+    for line_id in dict.fromkeys(body.line_ids):
+        arrival.paid_lines.append(ArrivalLine(budget_line_id=line_id))
+    arrival.adjusted = False  # the ticked bills decide its split again
+    db.flush()
     resplit_month(month)
     db.commit()
     return _view(db, month.id)
@@ -373,32 +407,6 @@ def list_sources(db: Session = Depends(get_db)):
         for s in rows
     ])
 
-
-
-class SplitOrderIn(BaseModel):
-    order: Literal["bills_first", "savings_first"]
-
-
-@router.get("/settings/split-order")
-def get_split_order(db: Session = Depends(get_db)):
-    return {"order": split_order(db)}
-
-
-@router.put("/settings/split-order")
-def set_split_order(body: SplitOrderIn, db: Session = Depends(get_db)):
-    """Change the order, then share out every open month's payments again."""
-    setting = db.get(AppSetting, "split_order")
-    if setting is None:
-        db.add(AppSetting(key="split_order", value=body.order))
-    else:
-        setting.value = body.order
-    db.flush()
-    for month_id in db.scalars(select(Month.id).where(Month.status != "closed")):
-        month = load_month(db, month_id)
-        if month.arrivals:
-            resplit_month(month)
-    db.commit()
-    return {"order": body.order}
 
 
 class SetupIn(BaseModel):

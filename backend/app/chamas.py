@@ -38,6 +38,7 @@ class ChamaIn(BaseModel):
     member_count: int = Field(ge=2, le=500)
     my_turn: int = Field(ge=1, le=500)
     payout_goal_id: int | None = None
+    paid_by_source_id: int | None = None
     note: str | None = None
 
 
@@ -50,6 +51,7 @@ class ChamaPatch(BaseModel):
     member_count: int | None = Field(default=None, ge=2, le=500)
     my_turn: int | None = Field(default=None, ge=1, le=500)
     payout_goal_id: int | None = None
+    paid_by_source_id: int | None = None
     finished: bool | None = None
     note: str | None = None
 
@@ -87,7 +89,7 @@ def _row(chama: Chama, goals: dict[int, Goal], month: Month | None) -> dict:
     return {
         "id": chama.id, "name": chama.name, "cycle": chama.cycle, "currency_code": chama.currency_code,
         "contribution": chama.contribution, "frequency": chama.frequency, "start_date": chama.start_date,
-        "finished": chama.finished, "note": chama.note,
+        "finished": chama.finished, "note": chama.note, "paid_by_source_id": chama.paid_by_source_id,
         "member_count": chama.member_count, "my_turn": chama.my_turn,
         "rounds": rounds,
         "end_date": rounds[-1]["date"] if rounds else None,
@@ -197,7 +199,8 @@ def create_chama(body: ChamaIn, month_id: int | None = None, db: Session = Depen
     _check_goal(db, body.payout_goal_id)
     chama = Chama(name=body.name.strip(), currency_code=body.currency_code, contribution=body.contribution,
                   frequency=body.frequency, start_date=body.start_date, member_count=body.member_count,
-                  my_turn=body.my_turn, payout_goal_id=body.payout_goal_id, note=body.note)
+                  my_turn=body.my_turn, payout_goal_id=body.payout_goal_id,
+                  paid_by_source_id=body.paid_by_source_id, note=body.note)
     _check_turn(chama)
     db.add(chama)
     db.flush()
@@ -221,7 +224,7 @@ def update_chama(chama_id: int, body: ChamaPatch, month_id: int | None = None, d
     if chama.received_on is not None and changes_payout & {k for k, v in data.items() if v is not None}:
         raise HTTPException(409, "Your payout is marked received. Undo that before changing the amount, members or turn.")
     for key, value in data.items():
-        if value is not None or key in ("payout_goal_id", "note"):
+        if value is not None or key in ("payout_goal_id", "paid_by_source_id", "note"):
             setattr(chama, key, value)
     _check_turn(chama)
     if move_payout:
@@ -271,7 +274,7 @@ def next_cycle(chama_id: int, body: NextCycleIn, month_id: int | None = None, db
     nxt = Chama(name=chama.name, cycle=chama.cycle + 1, currency_code=chama.currency_code,
                 contribution=chama.contribution, frequency=chama.frequency, start_date=start,
                 member_count=chama.member_count, my_turn=chama.my_turn,
-                payout_goal_id=chama.payout_goal_id, note=chama.note)
+                payout_goal_id=chama.payout_goal_id, paid_by_source_id=chama.paid_by_source_id, note=chama.note)
     chama.finished = True
     db.add(nxt)
     db.flush()

@@ -1,11 +1,10 @@
 """Income rules: the plan fit check, the split of each payment, and the month view.
 
-Order of every split (savings first, the default):
+Every payment is split the same way:
   1. savings: the percentage of the payment set on its income source, the one savings plan
-  2. essential lines in the payment's currency, then in the other currency (the amount to send)
-  3. flexible lines, same currency then the other
-  4. lines of projects paid from the main wallet, in project priority order
-  5. whatever is left: free, unless the user chose to save it or give it to a project
+  2. the bills ticked for that payment, and only those: each section (or line, chama or wallet
+     project) says which income pays it, and a new payment starts with its income's bills ticked
+  3. whatever is left: free, unless the user saves it or gives it to a project
 """
 from datetime import date
 from decimal import Decimal
@@ -78,32 +77,36 @@ def rule_savings(source: IncomeSource, amount: Decimal) -> Decimal:
     return ZERO
 
 
-def split_order(db: Session | None) -> str:
-    """The order money is shared out in. Savings first unless the user chose otherwise."""
-    if db is None:
-        return "savings_first"
-    setting = db.get(AppSetting, "split_order")
-    return setting.value if setting is not None else "savings_first"
+def payer(line: BudgetLine) -> int | None:
+    """The income source that pays a line: its own choice, else its section's."""
+    if line.paid_by_source_id is not None:
+        return line.paid_by_source_id
+    return line.group.paid_by_source_id if line.group is not None else None
 
 
-def suggest_split(month: Month, source: IncomeSource, amount: Decimal, covered: dict[int, Decimal]) -> list[dict]:
+def _pay_order(lines: list[BudgetLine], currency: str) -> list[BudgetLine]:
+    """Bills before projects; essentials before flexible, the payment's own currency first, plan order;
+    project lines in project priority order."""
+    def key(l: BudgetLine):
+        if l.goal_id is not None:
+            return (1, 0, 0, l.goal.rank if l.goal is not None else 10**6, l.sort_order, l.id)
+        return (0, 0 if l.priority == "essential" else 1, 0 if l.currency_code == currency else 1, 0, l.sort_order, l.id)
+    return sorted(lines, key=key)
+
+
+def suggest_split(month: Month, arrival: IncomeArrival, covered: dict[int, Decimal]) -> list[dict]:
     """Divide one payment. Returns slices that add up to exactly the payment.
 
-    Savings first (the default):
-      1. savings from the source's rule, worked out on the whole payment
-      2. bills: every KE and TW line that is not a project line,
-         essentials before flexible, the payment's own currency first
-      3. project lines, in project priority order
-      4. the rest is free to spend
-    Bills first: bills, then savings, then project lines, then free.
-    A core saving line (from budgets made before the one savings plan) is paid right after
-    the savings in either order, from reliable income only.
+      1. savings: the percentage set on the payment's income source, worked out on the whole payment
+      2. the bills ticked for this payment (each up to what it still needs), in pay order
+      3. the rest is left over: free to spend unless the user saves it or gives it to a project
+    Nothing is paid that is not ticked: a payment never fills other bills on its own.
     """
+    source, amount = arrival.source, arrival.amount
     rate = month.fx_rate_ntd_kes
     currency = source.currency_code
     remaining = to_money(amount)
     slices: list[dict] = []
-    order = split_order(object_session(month))
 
     def fund_line(line: BudgetLine, kind: str, budget: Decimal) -> Decimal:
         """Fund a line from `budget` (payment currency). Returns what was used."""
@@ -121,8 +124,11 @@ def suggest_split(month: Month, source: IncomeSource, amount: Decimal, covered: 
         slices.append({"kind": kind, "amount": used, "budget_line_id": line.id, "line_amount": line_amount})
         return used
 
-    lines = sorted(month.lines, key=lambda l: (l.sort_order, l.id))
-    core_lines = [l for l in lines if l.is_core]
+    # 1. savings first
+    extra = min(rule_savings(source, to_money(amount)), remaining)
+    if extra > 0:
+        slices.append({"kind": "savings", "amount": extra, "budget_line_id": None, "line_amount": None})
+        remaining -= extra
 
     # A three-way rule caps what may go to bills; the rest is personal.
     rule = source.rule
@@ -130,54 +136,43 @@ def suggest_split(month: Month, source: IncomeSource, amount: Decimal, covered: 
     if rule is not None and rule.rule_type == "three_way":
         cap = to_money(to_money(amount) * (rule.obligations_percent or ZERO) / HUNDRED)
 
-    def take_core() -> None:
-        nonlocal remaining
-        if source.reliability == "regular":
-            for line in core_lines:
-                remaining -= fund_line(line, "core_saving", remaining)
+    # 2. the ticked bills
+    ticked = {p.budget_line_id for p in arrival.paid_lines}
+    for line in _pay_order([l for l in month.lines if l.id in ticked], currency):
+        if line.goal_id is not None:
+            kind = "project"
+        elif line.is_core:
+            kind = "core_saving"
+        else:
+            kind = line.priority
+        budget = remaining
+        if cap is not None and kind in ("essential", "flexible"):
+            spent = sum((x["amount"] for x in slices if x["kind"] in ("essential", "flexible")), ZERO)
+            budget = min(remaining, cap - spent)
+        remaining -= fund_line(line, kind, budget)
 
-    def take_rule_savings() -> None:
-        nonlocal remaining
-        extra = min(rule_savings(source, to_money(amount)), remaining)
-        if extra > 0:
-            slices.append({"kind": "savings", "amount": extra, "budget_line_id": None, "line_amount": None})
-            remaining -= extra
-
-    def pay_lines(candidates: list[BudgetLine], kind_for=None) -> None:
-        """Essentials before flexible, the payment's own currency before the other."""
-        nonlocal remaining
-        budget = remaining if cap is None else min(remaining, cap - spent_on_lines())
-        for priority in ("essential", "flexible"):
-            for same_currency in (True, False):
-                for line in candidates:
-                    if line.priority != priority or (line.currency_code == currency) != same_currency:
-                        continue
-                    used = fund_line(line, kind_for or priority, budget)
-                    budget -= used
-                    remaining -= used
-
-    def spent_on_lines() -> Decimal:
-        return sum((x["amount"] for x in slices if x["kind"] in ("essential", "flexible")), ZERO)
-
-    bills = [l for l in lines if not l.is_core and l.goal_id is None]
-    projects = sorted(
-        (l for l in lines if not l.is_core and l.goal_id is not None),
-        key=lambda l: (l.goal.rank if l.goal is not None else 10**6, l.sort_order, l.id),
-    )
-    if order == "savings_first":
-        take_rule_savings()
-        take_core()
-        pay_lines(bills)
-    else:
-        pay_lines(bills)
-        take_core()
-        take_rule_savings()
-    for line in projects:  # in project priority order, not plan order
-        remaining -= fund_line(line, "project", remaining)
-
+    # 3. the rest
     if remaining > 0:
         slices.append({"kind": "free", "amount": remaining, "budget_line_id": None, "line_amount": None})
     return slices
+
+
+def default_paid_lines(month: Month, arrival: IncomeArrival, covered: dict[int, Decimal]) -> list[int]:
+    """The bills a new payment starts with ticked: its income's bills that still need money, in pay
+    order, as far as the payment (after its savings) reaches. The user can change them."""
+    source = arrival.source
+    rate = month.fx_rate_ntd_kes
+    budget = to_money(arrival.amount) - min(rule_savings(source, to_money(arrival.amount)), to_money(arrival.amount))
+    chosen = []
+    for line in _pay_order([l for l in month.lines if payer(l) == source.id], source.currency_code):
+        if budget <= 0:
+            break
+        outstanding = line_target(line) - covered.get(line.id, ZERO)
+        if outstanding <= 0:
+            continue
+        chosen.append(line.id)
+        budget -= convert(outstanding, line.currency_code, source.currency_code, rate)
+    return chosen
 
 
 def store_slices(arrival: IncomeArrival, slices: list[dict]) -> None:
@@ -192,7 +187,7 @@ def store_slices(arrival: IncomeArrival, slices: list[dict]) -> None:
 
 
 # Bumped when the way payments are split changes, so open months are shared out again once.
-SPLIT_VERSION = "2"  # 2: one savings plan, savings first, leftover money
+SPLIT_VERSION = "3"  # 2: one savings plan, savings first, leftover money; 3: only ticked bills are paid
 
 
 def reshare_if_rules_changed(db: Session) -> None:
@@ -237,7 +232,7 @@ def resplit_month(month: Month) -> None:
     for arrival in sorted(live, key=lambda a: (a.received_date, a.id if a.id is not None else float("inf"))):
         if arrival.adjusted:
             continue
-        slices = suggest_split(month, arrival.source, arrival.amount, covered)
+        slices = suggest_split(month, arrival, covered)
         store_slices(arrival, slices)
         count(slices)
 
@@ -409,6 +404,7 @@ def income_view(db: Session, month: Month) -> dict:
             "confirmed": arrival.confirmed,
             "adjusted": arrival.adjusted,
             "allocations": [describe(a) for a in arrival.allocations],
+            "paid_line_ids": [p.budget_line_id for p in arrival.paid_lines],
         }
         if not arrival.confirmed:
             # What would still be unfunded if this split were confirmed as it stands.
@@ -425,9 +421,41 @@ def income_view(db: Session, month: Month) -> dict:
             row["reliable_after"] = after.report(rate)
         arrivals.append(row)
 
+    # Every bill, with the income that pays it, for ticking bills on a payment and checking who pays what
+    bills = []
+    for line in sorted(month.lines, key=lambda l: (l.sort_order, l.id)):
+        if line.is_core:
+            continue
+        group = groups.get(line.group_id)
+        bills.append({
+            "id": line.id, "name": line.name, "currency_code": line.currency_code, "priority": line.priority,
+            "planned": line_target(line), "covered": covered.get(line.id, ZERO),
+            "group_id": line.group_id, "group_name": group.name if group else None,
+            "location_name": locations[group.location_id].name if group else None,
+            "paid_by_source_id": payer(line), "own_choice": line.paid_by_source_id is not None,
+            "chama_id": line.chama_id, "goal_id": line.goal_id,
+        })
+    # What each income is asked to carry: its savings, and the bills it pays, in its own currency
+    carry = []
+    for src in sources:
+        if not src.active:
+            continue
+        exp = expected.get(src.id)
+        expected_amount = exp.amount if exp else ZERO
+        assigned = sum((convert(line_target(l), l.currency_code, src.currency_code, rate)
+                        for l in month.lines if not l.is_core and payer(l) == src.id), ZERO)
+        saving = rule_savings(src, expected_amount)
+        carry.append({
+            "source_id": src.id, "name": src.name, "currency_code": src.currency_code,
+            "expected": expected_amount, "saving": saving, "bills": assigned,
+            "spare": expected_amount - saving - assigned,
+        })
+
     return jsonify({
         "month_id": month.id,
         "status": month.status,
+        "bills": bills,
+        "carry": carry,
         "shortfall_amount": month.shortfall_amount,
         "shortfall_source": month.shortfall_source,
         "core_note": month.core_note,

@@ -79,8 +79,8 @@ def test_only_active_projects_inside_their_dates_get_a_line(api):
 
 def test_wallet_money_comes_after_the_bills_and_counts_toward_the_project(api):
     m = month(api)
-    p = new_project(api, monthly_amount="2000", currency_code="NTD")
     src = next(s for s in api.get(f"/api/months/{m['id']}/income").json()["sources"] if s["name"] == "Main job")
+    p = new_project(api, monthly_amount="2000", currency_code="NTD", paid_by_source_id=src["id"])
     v = api.post(f"/api/months/{m['id']}/arrivals",
                  json={"source_id": src["id"], "amount": "80000", "received_date": day(m, 5)}).json()
     allocs = v["arrivals"][0]["allocations"]

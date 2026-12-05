@@ -10,7 +10,7 @@ from app.db import LEGACY_DB, engine_for, migrate
 from app.main import app
 
 DATA_ROUTES = ["/api/meta", "/api/months", "/api/goals", "/api/debts", "/api/history", "/api/recipients",
-               "/api/income-sources", "/api/settings/split-order", "/api/admin/accounts"]
+               "/api/income-sources", "/api/admin/accounts"]
 ME = {"username": "tester", "password": "test-password"}
 
 

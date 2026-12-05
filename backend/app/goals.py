@@ -63,6 +63,7 @@ class GoalIn(BaseModel):
     status: Status = "planning"
     funded_from: str | None = Field(default=None, max_length=80)
     funding: Funding = "savings"
+    paid_by_source_id: int | None = None
     note: str | None = None
 
 
@@ -80,6 +81,7 @@ class GoalPatch(BaseModel):
     status: Status | None = None
     funded_from: str | None = Field(default=None, max_length=80)
     funding: Funding | None = None
+    paid_by_source_id: int | None = None
     note: str | None = None
 
 
@@ -291,7 +293,7 @@ def goals_view(db: Session, month_id: int | None) -> dict:
             "target": g.target, "opening_amount": g.opening_amount, "monthly_amount": g.monthly_amount,
             "start_date": g.start_date, "target_date": g.target_date,
             "months_planned": months_planned, "term": term, "suggested_monthly": suggested, "importance": g.importance, "status": g.status, "rank": g.rank,
-            "funded_from": g.funded_from, "funding": g.funding, "note": g.note,
+            "funded_from": g.funded_from, "funding": g.funding, "paid_by_source_id": g.paid_by_source_id, "note": g.note,
             "funded": funded, "from_lines": per_goal_lines[g.id], "from_savings": from_savings[g.id],
             "from_entries": entries, "from_leftover": from_leftover[g.id],
             "savings_this_month": savings_this_month[g.id],
@@ -381,7 +383,7 @@ def update_goal(goal_id: int, body: GoalPatch, month_id: int | None = None, db: 
     data = body.model_dump(exclude_unset=True)
     if data.get("currency_code") is not None:
         _currency(db, data["currency_code"])
-    clearable = {"category", "monthly_amount", "start_date", "target_date", "funded_from", "note"}
+    clearable = {"category", "monthly_amount", "start_date", "target_date", "funded_from", "paid_by_source_id", "note"}
     for key, value in data.items():
         if value is not None or key in clearable:
             setattr(goal, key, value)

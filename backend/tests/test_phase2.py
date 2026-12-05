@@ -10,14 +10,10 @@ D = Decimal
 
 @pytest.fixture()
 def api(client, session_factory):
-    """Client with the starting plan and income sources, sharing money out savings first.
-
-    Savings first is the default; it is set here too so these tests say what they cover.
-    Bills first is covered in tests/test_bills_first.py.
-    """
+    """Client with the starting plan and income sources. Each section is paid by an income
+    (tests/sample.py): Taiwan and most Kenya sections by the main job, School and Savings by the part-time job."""
     with session_factory() as session:
         seed_income_if_missing(session)
-    assert client.put("/api/settings/split-order", json={"order": "savings_first"}).status_code == 200
     return client
 
 
@@ -149,23 +145,24 @@ def test_savings_come_first_then_essentials(api):
     assert D(view(api)["summary"]["essentials_left"]["KES"]) > 0
 
 
-def test_every_payment_saves_its_own_percentage_and_later_ones_reach_kenya(api):
+def test_each_income_pays_only_its_own_bills(api):
     start(api)
-    first = pending(pay(api, "Main job", "12000").json())
-    api.post(f"/api/arrivals/{first['id']}/confirm")
-
+    pay(api, "Main job", "12000")
     second = pending(pay(api, "Part-time job", "16000", "2026-11-20").json())
     assert by_kind(second, "savings") == D("3200.00")           # 20% of 16,000
     assert sum(D(a["amount"]) for a in second["allocations"]) == D("16000.00")
-    kenya = [a for a in second["allocations"] if a["line_currency"] == "KES"]
-    assert kenya and all(a["location_name"] == "Kenya" for a in kenya)
-    api.post(f"/api/arrivals/{second['id']}/confirm")
+    # the part-time job pays the School and Savings sections, nothing else, and keeps the rest
+    assert {a["group_name"] for a in second["allocations"] if a["budget_line_id"]} == {"School", "Savings"}
+    assert by_kind(second, "free") > 0
 
     summary = view(api)["summary"]
     assert summary["arrived"]["native"] == {"NTD": "28000.00"}
-    # 2,400 + 3,200 from the savings plan + 750 for the KES 3,000 saving line in the sample plan
+    # 2,400 + 3,200 from the savings plan + 750 for the KES 3,000 saving line the part-time job pays
     assert summary["savings_reserved"]["NTD"] == "6350.00"
-    # all essentials are funded once both reliable payments are in
+    # the main job's first payment did not reach all of its Kenya bills; they wait for its next payment
+    assert D(summary["essentials_left"]["KES"]) > 0
+    pay(api, "Main job", "12000", "2026-11-25")
+    summary = view(api)["summary"]
     assert summary["essentials_left"]["KES"] == "0.00"
     assert summary["essential"]["covered"]["KES"] == summary["essential"]["planned"]["KES"]
     # nothing was funded twice
@@ -183,6 +180,11 @@ def test_irregular_income_saves_its_percentage_too(api):
 def test_three_way_rule_caps_what_goes_to_lines(api):
     start(api)
     arrival = pending(pay(api, "Side projects", "10000").json())
+    assert by_kind(arrival, "essential") + by_kind(arrival, "flexible") == 0   # no bills are its own
+    # tick every bill for it: the rule still lets only 40% go to them
+    every = [l["id"] for l in api.get(f"/api/months/{month_id(api)}").json()["lines"]]
+    v = api.put(f"/api/arrivals/{arrival['id']}/lines", json={"line_ids": every}).json()
+    arrival = next(a for a in v["arrivals"] if a["id"] == arrival["id"])
     assert by_kind(arrival, "savings") == D("3000.00")          # 30% saved
     to_lines = by_kind(arrival, "essential") + by_kind(arrival, "flexible")
     assert to_lines == D("4000.00")                             # 40% to obligations

@@ -49,6 +49,8 @@ class Starter:
     goal_items: dict = field(default_factory=dict)
     # plan line name -> goal it counts toward
     linked_lines: dict = field(default_factory=dict)
+    # section name -> the income source that pays its bills
+    paid_by: dict = field(default_factory=dict)
 
 
 STARTER = Starter(
@@ -84,6 +86,7 @@ STARTER = Starter(
         ("Me – Bank", "Bank transfer"),  # money moved to your own account at home
     ],
     usual_recipient={"Home": "Family"},
+    paid_by={"Living costs": "Salary", "Home": "Salary"},
 )
 
 
@@ -151,6 +154,12 @@ def seed_income_if_missing(db: Session) -> bool:
             for month in months:
                 db.add(ExpectedIncome(month_id=month.id, source_id=source.id,
                                       amount=Decimal(expected), expected_day=day))
+    db.flush()
+    by_name = {s.name: s.id for s in db.scalars(select(IncomeSource))}
+    for group in db.scalars(select(LineGroup)):
+        wanted = STARTER.paid_by.get(group.name)
+        if wanted in by_name and group.paid_by_source_id is None:
+            group.paid_by_source_id = by_name[wanted]
     db.commit()
     return True
 
