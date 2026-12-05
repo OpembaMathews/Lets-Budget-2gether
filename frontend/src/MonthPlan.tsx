@@ -6,7 +6,7 @@ import { ccy } from './api'
 import { ChamaPlan } from './ChamaPlan'
 import { TodayRate } from './TodayRate'
 import type { Group, Line, LineActual, LineKind, LineType, Location, Meta, MonthDetail, Priority, Total } from './api'
-import { Button, Card, EditBox, PhoneLabel, Select } from './ui'
+import { Button, Card, EditBox, PhoneLabel, Select, Tabs } from './ui'
 
 const TYPE_OPTIONS = [
   { value: 'fixed', label: 'Fixed' },
@@ -39,6 +39,9 @@ function locationActual(month: MonthDetail, location: Location): number {
     }, 0)
 }
 
+/** The plan or its chamas; remembered on this device. */
+const TAB_KEY = 'plan-tab'
+
 /** Which sections are folded away. Remembered on this device only. */
 const COLLAPSED_KEY = 'plan-collapsed-sections'
 function readCollapsed(): Set<number> {
@@ -57,6 +60,7 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
   const goalsQuery = useQuery({ queryKey: ['goals', monthId], queryFn: () => api.goals(monthId) })
   const goalNames = new Map((goalsQuery.data?.goals ?? []).map((g) => [g.id, g.name]))
   const [collapsed, setCollapsed] = useState(readCollapsed)
+  const [tab, setTab] = useState<'plan' | 'chamas'>(() => (localStorage.getItem(TAB_KEY) === 'chamas' ? 'chamas' : 'plan'))
 
   function saveCollapsed(next: Set<number>) {
     setCollapsed(next)
@@ -96,51 +100,68 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
   return (
     <div className="space-y-6">
       <Header month={month} locked={locked} run={run} />
-      <Summary month={month} meta={meta} />
 
-      {totals.needs_review > 0 && !locked && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
-          <p className="text-sm text-amber-900">
-            <strong>{totals.needs_review}</strong> variable {totals.needs_review === 1 ? 'amount was' : 'amounts were'}{' '}
-            carried over{month.copied_from ? ` from ${month.copied_from}` : ''} as a suggestion. Change the ones that
-            differ this month, then confirm the rest.
-          </p>
-          <Button variant="ghost" onClick={() => run(() => api.confirmAll(month.id))}>
-            Confirm all
-          </Button>
-        </div>
-      )}
+      <Tabs
+        value={tab}
+        onChange={(key) => {
+          setTab(key)
+          localStorage.setItem(TAB_KEY, key)
+        }}
+        tabs={[
+          { key: 'plan', label: 'Plan', count: month.lines.filter((l) => l.chama_id === null).length },
+          { key: 'chamas', label: 'Chamas', count: month.lines.filter((l) => l.chama_id !== null).length },
+        ]}
+      />
 
-      {groupIds.length > 1 && (
-        <div className="-mb-3 flex justify-end">
-          <button
-            type="button"
-            className="rounded-md px-2 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50"
-            onClick={() => saveCollapsed(new Set(allCollapsed ? [] : groupIds))}
-          >
-            {allCollapsed ? 'Expand all sections' : 'Collapse all sections'}
-          </button>
-        </div>
-      )}
+      {tab === 'chamas' && <ChamaPlan month={month} rate={rate} />}
 
-      {meta.locations.map((location) => (
-        <LocationBlock
-          key={location.id}
-          location={location}
-          month={month}
-          rate={rate}
-          locked={locked}
-          run={run}
-          goalNames={goalNames}
-          collapsed={collapsed}
-          onToggle={toggle}
-        />
-      ))}
+      {tab === 'plan' && (
+        <>
+          <Summary month={month} meta={meta} />
 
-      <ChamaPlan month={month} rate={rate} />
+          {totals.needs_review > 0 && !locked && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+              <p className="text-sm text-amber-900">
+                <strong>{totals.needs_review}</strong> variable {totals.needs_review === 1 ? 'amount was' : 'amounts were'}{' '}
+                carried over{month.copied_from ? ` from ${month.copied_from}` : ''} as a suggestion. Change the ones that
+                differ this month, then confirm the rest.
+              </p>
+              <Button variant="ghost" onClick={() => run(() => api.confirmAll(month.id))}>
+                Confirm all
+              </Button>
+            </div>
+          )}
 
-      {meta.locations.length === 0 && (
-        <Card className="p-6 text-sm text-slate-600">Add a location in Settings to start planning.</Card>
+          {groupIds.length > 1 && (
+            <div className="-mb-3 flex justify-end">
+              <button
+                type="button"
+                className="rounded-md px-2 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50"
+                onClick={() => saveCollapsed(new Set(allCollapsed ? [] : groupIds))}
+              >
+                {allCollapsed ? 'Expand all sections' : 'Collapse all sections'}
+              </button>
+            </div>
+          )}
+
+          {meta.locations.map((location) => (
+            <LocationBlock
+              key={location.id}
+              location={location}
+              month={month}
+              rate={rate}
+              locked={locked}
+              run={run}
+              goalNames={goalNames}
+              collapsed={collapsed}
+              onToggle={toggle}
+            />
+          ))}
+
+          {meta.locations.length === 0 && (
+            <Card className="p-6 text-sm text-slate-600">Add a location in Settings to start planning.</Card>
+          )}
+        </>
       )}
     </div>
   )

@@ -24,7 +24,12 @@ export function ChamaPlan(props: { month: MonthDetail; rate: number }) {
     return saved === 'NTD' || saved === 'KES' ? saved : 'own'
   })
   const lines = month.lines.filter((l) => l.chama_id !== null).sort((a, b) => a.sort_order - b.sort_order)
-  if (lines.length === 0) return null
+  if (lines.length === 0)
+    return (
+      <Card className="p-5 text-sm text-slate-600">
+        No chama rounds fall in this month. Add or change chamas under Projects → Chamas.
+      </Card>
+    )
 
   /** An amount in the chosen currency, at this month's rate. */
   const conv = (amount: number, from: string): number => {

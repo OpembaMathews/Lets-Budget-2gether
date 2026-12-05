@@ -7,7 +7,7 @@ import type { Goal, GoalKind, GoalStatus, GoalsView, Importance, Meta, MonthSumm
 import Chamas from './Chamas'
 import { useRun } from './hooks'
 import type { Run } from './hooks'
-import { Button, Card, EditBox, Select } from './ui'
+import { Button, Card, EditBox, Select, Tabs } from './ui'
 
 const box =
   'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100'
@@ -133,38 +133,17 @@ export default function Goals(props: { month: MonthSummary; meta: Meta; onError:
         )}
       </div>
 
-      <div role="tablist" className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-        {(
-          [
-            ['projects', 'Projects & goals', view.open_count],
-            ['chamas', 'Chamas', chamas.data?.chamas.filter((c) => !c.finished).length ?? 0],
-          ] as const
-        ).map(([key, title, count]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={section === key}
-            onClick={() => {
-              setSection(key)
-              localStorage.setItem(SECTION_KEY, key)
-            }}
-            className={
-              'flex items-center gap-2 rounded-lg px-4 py-1.5 text-sm font-semibold transition ' +
-              (section === key ? 'bg-brand-700 text-white shadow-sm' : 'text-brand-800 hover:bg-brand-50')
-            }
-          >
-            {title}
-            <span
-              className={
-                'num rounded-full px-1.5 text-xs ' + (section === key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600')
-              }
-            >
-              {count}
-            </span>
-          </button>
-        ))}
-      </div>
+      <Tabs
+        value={section}
+        onChange={(key) => {
+          setSection(key)
+          localStorage.setItem(SECTION_KEY, key)
+        }}
+        tabs={[
+          { key: 'projects', label: 'Projects & goals', count: view.open_count },
+          { key: 'chamas', label: 'Chamas', count: chamas.data?.chamas.filter((c) => !c.finished).length ?? 0 },
+        ]}
+      />
 
       {section === 'projects' && (
         <>

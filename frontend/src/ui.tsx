@@ -133,6 +133,41 @@ export function Select(props: {
   )
 }
 
+/** A switch between the parts of a page, each with a count. */
+export function Tabs<K extends string>(props: {
+  value: K
+  onChange: (key: K) => void
+  tabs: { key: K; label: string; count?: number }[]
+}) {
+  return (
+    <div role="tablist" className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+      {props.tabs.map((t) => {
+        const on = props.value === t.key
+        return (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => props.onChange(t.key)}
+            className={
+              'flex items-center gap-2 rounded-lg px-4 py-1.5 text-sm font-semibold transition ' +
+              (on ? 'bg-brand-700 text-white shadow-sm' : 'text-brand-800 hover:bg-brand-50')
+            }
+          >
+            {t.label}
+            {t.count !== undefined && (
+              <span className={'num rounded-full px-1.5 text-xs ' + (on ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600')}>
+                {t.count}
+              </span>
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function ErrorBanner(props: { message: string | null; onClose: () => void }) {
   if (!props.message) return null
   return (
