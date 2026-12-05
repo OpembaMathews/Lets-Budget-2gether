@@ -63,6 +63,7 @@ class GroupOut(ORM):
     location_id: int
     sort_order: int
     usual_recipient_id: int | None = None
+    is_chama: bool = False
 
 
 class LocationIn(BaseModel):
@@ -148,6 +149,7 @@ class LineOut(ORM):
     goal_id: int | None = None
     recipient_id: int | None = None
     debt_id: int | None = None
+    chama_id: int | None = None
     note: str | None
     sort_order: int
 

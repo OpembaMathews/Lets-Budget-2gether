@@ -301,7 +301,8 @@ function LocationCard(props: { location: Location; currencyOptions: Options; rec
         </button>
       </div>
       <div className="divide-y divide-slate-100 px-3">
-        {location.groups.map((group) => (
+        {/* the Chamas section is kept by the app from your chamas */}
+        {location.groups.filter((group) => !group.is_chama).map((group) => (
           <div key={group.id} className="flex flex-wrap items-center gap-x-2 py-1 text-sm md:flex-nowrap">
             <EditBox
               ariaLabel="Section name"

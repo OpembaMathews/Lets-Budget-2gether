@@ -13,6 +13,8 @@ export interface Group {
   location_id: number
   sort_order: number
   usual_recipient_id: number | null
+  /** The app's own Chamas section; its lines follow your chamas */
+  is_chama: boolean
 }
 
 export interface Location {
@@ -85,6 +87,8 @@ export interface Line {
   goal_id: number | null
   recipient_id: number | null
   debt_id: number | null
+  /** Set on the line the app keeps for a chama's rounds this month */
+  chama_id: number | null
   note: string | null
   sort_order: number
 }

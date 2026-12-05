@@ -65,6 +65,8 @@ class LineGroup(Base):
         ForeignKey("recipient.id", ondelete="SET NULL"), nullable=True
     )
 
+    # The app's own "Chamas" section in a location; its lines follow the chamas
+    is_chama: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     location: Mapped[Location] = relationship(back_populates="groups")
 
 
@@ -129,6 +131,8 @@ class BudgetLine(Base):
     recipient_id: Mapped[int | None] = mapped_column(ForeignKey("recipient.id", ondelete="SET NULL"), nullable=True)
     # The debt this line repays. Its actual counts as a repayment.
     debt_id: Mapped[int | None] = mapped_column(ForeignKey("debt.id", ondelete="SET NULL"), nullable=True)
+    # Set on the line the app keeps for a chama's rounds in this month (see chama_plan.py)
+    chama_id: Mapped[int | None] = mapped_column(ForeignKey("chama.id", ondelete="SET NULL"), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
 

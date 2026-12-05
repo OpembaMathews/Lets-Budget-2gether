@@ -8,8 +8,7 @@ Members are just counted, not named: one round per member, and I note which roun
 A chama row is one cycle. Starting the next cycle copies it, so the number of members, my turn
 and the amount can be changed before it begins.
 """
-from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 
@@ -19,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from .auth import get_db
+from .chama_plan import round_date, sync_open_months
 from .models import Chama, ChamaPayment, Currency, Goal, GoalEntry, Month
 from .services import convert
 from .split import jsonify
@@ -69,17 +69,6 @@ class NextCycleIn(BaseModel):
 
 
 # ---- rounds ---------------------------------------------------------------------
-
-def round_date(start: date, frequency: str, n: int) -> date:
-    """The date of round n (1 is the first)."""
-    if frequency == "weekly":
-        return start + timedelta(weeks=n - 1)
-    if frequency == "every_2_weeks":
-        return start + timedelta(weeks=2 * (n - 1))
-    index = start.year * 12 + start.month - 1 + n - 1
-    year, month = index // 12, index % 12 + 1
-    return date(year, month, min(start.day, monthrange(year, month)[1]))
-
 
 def _payout_amount(chama: Chama) -> Decimal:
     return chama.contribution * chama.member_count
@@ -191,6 +180,8 @@ def create_chama(body: ChamaIn, month_id: int | None = None, db: Session = Depen
                   my_turn=body.my_turn, payout_goal_id=body.payout_goal_id, note=body.note)
     _check_turn(chama)
     db.add(chama)
+    db.flush()
+    sync_open_months(db)  # its rounds go into the month plan
     db.commit()
     return chamas_view(db, month_id)
 
@@ -212,6 +203,8 @@ def update_chama(chama_id: int, body: ChamaPatch, month_id: int | None = None, d
         if value is not None or key in ("payout_goal_id", "note"):
             setattr(chama, key, value)
     _check_turn(chama)
+    db.flush()
+    sync_open_months(db)
     db.commit()
     return chamas_view(db, month_id)
 
@@ -265,6 +258,8 @@ def next_cycle(chama_id: int, body: NextCycleIn, month_id: int | None = None, db
                 payout_goal_id=chama.payout_goal_id, note=chama.note)
     chama.finished = True
     db.add(nxt)
+    db.flush()
+    sync_open_months(db)
     db.commit()
     return chamas_view(db, month_id)
 
@@ -273,5 +268,7 @@ def next_cycle(chama_id: int, body: NextCycleIn, month_id: int | None = None, db
 def delete_chama(chama_id: int, month_id: int | None = None, db: Session = Depends(get_db)):
     """Delete a chama. A payout already given to a project stays in that project."""
     db.delete(_chama(db, chama_id))
+    db.flush()
+    sync_open_months(db)  # its lines leave the open months' plans
     db.commit()
     return chamas_view(db, month_id)

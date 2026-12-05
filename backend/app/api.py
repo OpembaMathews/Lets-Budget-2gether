@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from . import schemas
 from .actuals import line_actuals
 from .auth import get_db
+from .chama_plan import sync_month
 from .profile import get_profile
 from .models import Account, BudgetLine, Currency, Debt, ExpectedIncome, Goal, LineGroup, Location, Month, Recipient
 from .services import (
@@ -258,6 +259,8 @@ def create_month(body: schemas.MonthIn, db: Session = Depends(get_db)):
                 source_id=exp.source_id, amount=exp.amount, expected_day=exp.expected_day))
         copied_from = f"{MONTH_NAMES[source.month]} {source.year}"
     db.add(month)
+    db.flush()
+    sync_month(db, month)  # this month's chama rounds
     db.commit()
     return _month_detail(db, _load_month(db, month.id), _groups(db), copied_from)
 
@@ -296,7 +299,8 @@ def delete_month(month_id: int, db: Session = Depends(get_db)):
 def create_line(month_id: int, body: schemas.LineIn, db: Session = Depends(get_db)):
     month = _load_month(db, month_id)
     _require_open(month)
-    _get(db, LineGroup, body.group_id, "Section")
+    if _get(db, LineGroup, body.group_id, "Section").is_chama:
+        raise HTTPException(409, "The Chamas section only holds your chamas' rounds. Add a chama under Projects → Chamas.")
     if body.goal_id is not None:
         _get(db, Goal, body.goal_id, "Project")
     if body.debt_id is not None:
@@ -322,8 +326,12 @@ def update_line(line_id: int, body: schemas.LinePatch, db: Session = Depends(get
     _require_open(month)
 
     data = body.model_dump(exclude_unset=True)
+    if line.chama_id is not None and set(data) - {"note", "needs_review", "recipient_id", "actual"}:
+        raise HTTPException(409, "This line follows your chama. Change the chama under Projects → Chamas.")
     if data.get("group_id") is not None:
-        _get(db, LineGroup, data["group_id"], "Section")
+        target = _get(db, LineGroup, data["group_id"], "Section")
+        if target.is_chama and line.chama_id is None:
+            raise HTTPException(409, "The Chamas section only holds your chamas' rounds.")
     if data.get("goal_id") is not None:
         _get(db, Goal, data["goal_id"], "Project")
     if data.get("recipient_id") is not None:
@@ -374,6 +382,8 @@ def delete_line(line_id: int, reason: str | None = None, db: Session = Depends(g
     line = _get(db, BudgetLine, line_id, "Line")
     month = _get(db, Month, line.month_id, "Month")
     _require_open(month)
+    if line.chama_id is not None:
+        raise HTTPException(409, "This line follows your chama. Change or delete the chama under Projects → Chamas.")
     if line.is_core:
         if not (reason or "").strip():
             raise HTTPException(409, "The core saving is your fixed monthly saving. Give a reason to remove it.")

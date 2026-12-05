@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, fmt, money, monthLabel, otherCurrency } from './api'
 import { ccy } from './api'
+import { ChamaPlan } from './ChamaPlan'
 import { TodayRate } from './TodayRate'
 import type { Group, Line, LineActual, LineKind, LineType, Location, Meta, MonthDetail, Priority, Total } from './api'
 import { Button, Card, EditBox, PhoneLabel, Select } from './ui'
@@ -136,6 +137,8 @@ export default function MonthPlan(props: { monthId: number; meta: Meta; onError:
         />
       ))}
 
+      <ChamaPlan month={month} rate={rate} />
+
       {meta.locations.length === 0 && (
         <Card className="p-6 text-sm text-slate-600">Add a location in Settings to start planning.</Card>
       )}
@@ -266,7 +269,8 @@ function LocationBlock(props: {
         </p>
       </div>
       <div className="space-y-4">
-        {location.groups.map((group) => (
+        {/* chama lines are shown together in their own block below */}
+        {location.groups.filter((group) => !group.is_chama).map((group) => (
           <GroupCard
             key={group.id}
             group={group}
@@ -280,7 +284,7 @@ function LocationBlock(props: {
             onToggle={() => props.onToggle(group.id)}
           />
         ))}
-        {location.groups.length === 0 && (
+        {location.groups.filter((group) => !group.is_chama).length === 0 && (
           <p className="text-sm text-slate-500">No sections yet. Add one in Settings.</p>
         )}
       </div>
