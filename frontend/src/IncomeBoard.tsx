@@ -28,6 +28,13 @@ export function IncomeBoard(props: {
   const byId = new Map(sections.map((g) => [g.id, g]))
   const linesOf = (groupId: number) => month.lines.filter((l) => l.group_id === groupId)
   const carry = new Map((income.data?.carry ?? []).map((c) => [c.source_id, c]))
+  const covered = new Map((income.data?.bills ?? []).map((b) => [b.id, Number(b.covered)]))
+  const toggleGroup = (id: number) =>
+    setOpenGroups((s) => {
+      const n = new Set(s)
+      if (!n.delete(id)) n.add(id)
+      return n
+    })
 
   /** Who pays a line: its own choice, else its section's. */
   const payerOf = (l: Line) => l.paid_by_source_id ?? byId.get(l.group_id)?.paid_by_source_id ?? null
@@ -79,11 +86,21 @@ export function IncomeBoard(props: {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-slate-600">
-        {locked
-          ? 'Who pays each section this month.'
-          : 'Drag a section into another income to change who pays it. Open a section to move a single line.'}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-slate-600">
+          {locked
+            ? 'Who pays each section this month. Click a section to see its lines.'
+            : 'Click a section to see its lines. Drag a section, or one of its lines, into another income to change who pays it.'}
+        </p>
+        <span className="flex gap-2 text-sm font-semibold text-brand-700">
+          <button type="button" className="hover:underline" onClick={() => setOpenGroups(new Set(sections.map((g) => g.id)))}>
+            Open all
+          </button>
+          <button type="button" className="hover:underline" onClick={() => setOpenGroups(new Set())}>
+            Close all
+          </button>
+        </span>
+      </div>
       {boxes.map((box) => {
         const color = incomeColor(box.id, sources)
         const mine = sections.filter((g) => g.paid_by_source_id === box.id)
@@ -131,59 +148,88 @@ export function IncomeBoard(props: {
                 const elsewhere = lines.filter((l) => l.paid_by_source_id !== null && l.paid_by_source_id !== box.id)
                 const here = lines.filter((l) => !elsewhere.includes(l))
                 const isOpen = openGroups.has(g.id)
+                const paid = here.reduce((t, l) => {
+                  const got = Math.min(covered.get(l.id) ?? 0, Number(l.planned))
+                  const rate = Number(month.fx_rate_ntd_kes)
+                  return t + (l.currency_code === g.currency ? got : l.currency_code === 'NTD' ? got * rate : got / rate)
+                }, 0)
                 return (
                   <div
                     key={g.id}
                     {...dragProps(`g:${g.id}`)}
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isOpen}
+                    onClick={() => toggleGroup(g.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        toggleGroup(g.id)
+                      }
+                    }}
                     className={
-                      'rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm ' +
-                      (locked ? '' : 'cursor-grab active:cursor-grabbing ') +
+                      'rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm outline-none transition hover:border-brand-300 focus-visible:ring-2 focus-visible:ring-brand-300 ' +
+                      (isOpen ? 'sm:col-span-2 ' : '') +
+                      (locked ? 'cursor-pointer ' : 'cursor-grab active:cursor-grabbing ') +
                       (dragging === `g:${g.id}` ? 'opacity-40' : '')
                     }
                   >
                     <div className="flex items-center gap-2">
-                      {!locked && <span className="select-none text-lg leading-none text-slate-400">⠿</span>}
-                      <button
-                        type="button"
-                        className="min-w-0 flex-1 text-left"
-                        onClick={() =>
-                          setOpenGroups((s) => {
-                            const n = new Set(s)
-                            if (!n.delete(g.id)) n.add(g.id)
-                            return n
-                          })
-                        }
-                      >
+                      <span className={'text-xs text-brand-700 transition-transform ' + (isOpen ? 'rotate-90' : '')} aria-hidden>
+                        ▶
+                      </span>
+                      <span className="min-w-0 flex-1">
                         <span className="font-semibold text-brand-900">{g.name}</span>{' '}
                         <span className="text-xs text-slate-500">
                           {g.location} · {here.length} line{here.length === 1 ? '' : 's'}
                           {elsewhere.length > 0 && ` · ${elsewhere.length} paid by another`}
                         </span>
-                      </button>
+                      </span>
                       <span className="num text-sm font-semibold text-brand-900">{money(total(here, g.currency), g.currency)}</span>
+                      {!locked && <span className="select-none text-lg leading-none text-slate-400" title="Drag to another income">⠿</span>}
                     </div>
                     {isOpen && (
-                      <div className="mt-1 space-y-0.5 border-t border-slate-100 pt-1">
-                        {lines.map((l) => (
-                          <div
-                            key={l.id}
-                            {...dragProps(`l:${l.id}`)}
-                            className={
-                              'flex items-center gap-2 rounded px-1 py-0.5 text-sm ' +
-                              (locked ? '' : 'cursor-grab hover:bg-slate-50 ') +
-                              (dragging === `l:${l.id}` ? 'opacity-40' : '')
-                            }
-                          >
-                            {!locked && <span className="select-none text-slate-300">⠿</span>}
-                            <span className="min-w-0 flex-1 truncate">{l.name}</span>
-                            {elsewhere.includes(l) && (
-                              <span className={'rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ' + incomeColor(l.paid_by_source_id, sources).chip}>
-                                {sources.find((x) => x.id === l.paid_by_source_id)?.name}
+                      <div className="mt-2 border-t border-slate-100 pt-1" onClick={(e) => e.stopPropagation()}>
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 px-1 py-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                          <span>Line</span>
+                          <span className="text-right">Budget</span>
+                          <span className="text-right">Paid so far</span>
+                        </div>
+                        {lines.map((l) => {
+                          const got = Math.min(covered.get(l.id) ?? 0, Number(l.planned))
+                          const other = elsewhere.includes(l)
+                          return (
+                            <div
+                              key={l.id}
+                              {...dragProps(`l:${l.id}`)}
+                              className={
+                                'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 rounded px-1 py-1 text-sm ' +
+                                (locked ? '' : 'cursor-grab hover:bg-slate-50 ') +
+                                (other ? 'text-slate-400 ' : '') +
+                                (dragging === `l:${l.id}` ? 'opacity-40' : '')
+                              }
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                {!locked && <span className="select-none text-slate-300">⠿</span>}
+                                <span className="truncate">{l.name}</span>
+                                {other && (
+                                  <span className={'shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ' + incomeColor(l.paid_by_source_id, sources).chip}>
+                                    {sources.find((x) => x.id === l.paid_by_source_id)?.name}
+                                  </span>
+                                )}
                               </span>
-                            )}
-                            <span className="num text-xs text-slate-600">{money(l.planned, l.currency_code)}</span>
-                          </div>
-                        ))}
+                              <span className="num text-right">{money(l.planned, l.currency_code)}</span>
+                              <span className={'num text-right ' + (got >= Number(l.planned) && got > 0 ? 'text-leaf-dark' : 'text-slate-600')}>
+                                {fmt(got)}
+                              </span>
+                            </div>
+                          )
+                        })}
+                        <div className="num mt-1 grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 border-t border-slate-100 px-1 pt-1 text-sm font-semibold text-brand-900">
+                          <span>Total paid by {box.name === 'No income yet' ? 'no income' : box.name}</span>
+                          <span className="text-right">{money(total(here, g.currency), g.currency)}</span>
+                          <span className="text-right">{money(paid, g.currency)}</span>
+                        </div>
                       </div>
                     )}
                   </div>
