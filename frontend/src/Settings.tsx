@@ -2,7 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, ccy, places } from './api'
-import type { AppAccount, Location, Meta, Recipient, SignedInUser, Source, SplitOrder } from './api'
+import type { AppAccount, Location, Meta, Recipient, SignedInUser, Source } from './api'
 import { RecoveryCode } from './Login'
 import { Button, Card, EditBox, Select } from './ui'
 
@@ -55,7 +55,6 @@ export default function Settings(props: { meta: Meta; user: SignedInUser; onErro
         <AddLocation currencyOptions={currencyOptions} run={run} />
       </Card>
 
-      <SplitOrderCard run={run} />
 
       <PasswordCard />
 
@@ -301,7 +300,8 @@ function LocationCard(props: { location: Location; currencyOptions: Options; rec
         </button>
       </div>
       <div className="divide-y divide-slate-100 px-3">
-        {location.groups.map((group) => (
+        {/* the Chamas and Projects sections are kept by the app */}
+        {location.groups.filter((group) => !group.is_chama && !group.is_project).map((group) => (
           <div key={group.id} className="flex flex-wrap items-center gap-x-2 py-1 text-sm md:flex-nowrap">
             <EditBox
               ariaLabel="Section name"
@@ -490,54 +490,6 @@ function Recipients(props: { run: Run }) {
           Add recipient
         </Button>
       </form>
-    </Card>
-  )
-}
-
-function SplitOrderCard(props: { run: Run }) {
-  const query = useQuery({ queryKey: ['split-order'], queryFn: api.splitOrder })
-  const current = query.data?.order
-  const options: { value: SplitOrder; title: string; text: string }[] = [
-    {
-      value: 'bills_first',
-      title: 'Bills first',
-      text: 'The first money in pays every KE and TW bill. Then the core saving, then extra savings, then projects in priority order.',
-    },
-    {
-      value: 'savings_first',
-      title: 'Savings first',
-      text: 'Each payment puts the core saving and extra savings aside first, then pays bills, then projects.',
-    },
-  ]
-  return (
-    <Card className="p-5">
-      <h2 className="text-lg font-bold text-brand-900">How each payment is shared out</h2>
-      <p className="mb-3 text-sm text-slate-600">
-        Changing this shares out the payments you have already recorded again, except splits you changed by hand.
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {options.map((o) => (
-          <label
-            key={o.value}
-            className={
-              'flex cursor-pointer gap-3 rounded-lg border p-3 ' +
-              (current === o.value ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50')
-            }
-          >
-            <input
-              type="radio"
-              name="split-order"
-              className="mt-1 accent-brand-700"
-              checked={current === o.value}
-              onChange={() => props.run(() => api.setSplitOrder(o.value))}
-            />
-            <span>
-              <span className="block font-semibold text-brand-900">{o.title}</span>
-              <span className="text-sm text-slate-600">{o.text}</span>
-            </span>
-          </label>
-        ))}
-      </div>
     </Card>
   )
 }

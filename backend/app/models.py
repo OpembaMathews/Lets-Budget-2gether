@@ -1,7 +1,8 @@
 """Tables. Phase 1: currency, account, location, line_group, month, budget_line.
 Phase 2: income_source, split_rule, expected_income, income_arrival, allocation.
 Phase 3: recipient, send, send_purpose.
-Projects and goals: goal, goal_item, goal_entry."""
+Projects and goals: goal, goal_item, goal_entry.
+Chamas (merry-go-rounds): chama, chama_payment."""
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -18,7 +19,9 @@ PRIORITIES = ("essential", "flexible")
 ACCOUNT_KINDS = ("bank", "mobile_money", "savings", "chama")
 RELIABILITIES = ("regular", "irregular")
 RULE_TYPES = ("none", "percent_first", "fixed_first", "three_way")
-ALLOCATION_KINDS = ("core_saving", "savings", "essential", "flexible", "project", "free")
+# "leftover": what a payment had left after everything else, which the user chose to save
+# (no project) or give to a project (goal_id); otherwise that rest is "free".
+ALLOCATION_KINDS = ("core_saving", "savings", "essential", "flexible", "project", "leftover", "free")
 SPLIT_ORDERS = ("bills_first", "savings_first")
 
 
@@ -64,6 +67,13 @@ class LineGroup(Base):
         ForeignKey("recipient.id", ondelete="SET NULL"), nullable=True
     )
 
+    # The income that pays this section's bills (a line can say otherwise)
+    paid_by_source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_source.id", ondelete="SET NULL", name="fk_line_group_paid_by"), nullable=True)
+    # The app's own "Chamas" section in a location; its lines follow the chamas
+    is_chama: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The app's own "Projects" section; its lines follow projects paid from the main wallet
+    is_project: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     location: Mapped[Location] = relationship(back_populates="groups")
 
 
@@ -128,6 +138,11 @@ class BudgetLine(Base):
     recipient_id: Mapped[int | None] = mapped_column(ForeignKey("recipient.id", ondelete="SET NULL"), nullable=True)
     # The debt this line repays. Its actual counts as a repayment.
     debt_id: Mapped[int | None] = mapped_column(ForeignKey("debt.id", ondelete="SET NULL"), nullable=True)
+    # The income that pays this line, if not its section's (kept lines take it from their chama or project)
+    paid_by_source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_source.id", ondelete="SET NULL", name="fk_budget_line_paid_by"), nullable=True)
+    # Set on the line the app keeps for a chama's rounds in this month (see managed_lines.py)
+    chama_id: Mapped[int | None] = mapped_column(ForeignKey("chama.id", ondelete="SET NULL"), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
 
@@ -199,6 +214,11 @@ class IncomeArrival(Base):
     # True once the user has changed the split by hand. Such a split is kept as it
     # is; every other split is worked out again whenever payments change.
     adjusted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # What to do with the money this payment has left over: None keeps it free to spend,
+    # "savings" puts it in the savings wallet, "project" gives it to leftover_goal_id.
+    leftover_to: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    leftover_goal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("goal.id", ondelete="SET NULL", name="fk_income_arrival_leftover_goal"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     month: Mapped[Month] = relationship(back_populates="arrivals")
@@ -206,6 +226,19 @@ class IncomeArrival(Base):
     allocations: Mapped[list["Allocation"]] = relationship(
         back_populates="arrival", cascade="all, delete-orphan", order_by="Allocation.id"
     )
+    # The bills this payment pays, ticked by the user (pre-ticked from its income's bills when added)
+    paid_lines: Mapped[list["ArrivalLine"]] = relationship(cascade="all, delete-orphan")
+
+
+class ArrivalLine(Base):
+    """A bill one payment pays. Nothing is paid that is not ticked."""
+
+    __tablename__ = "arrival_line"
+    __table_args__ = (UniqueConstraint("arrival_id", "budget_line_id", name="uq_arrival_line"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    arrival_id: Mapped[int] = mapped_column(ForeignKey("income_arrival.id", ondelete="CASCADE"))
+    budget_line_id: Mapped[int] = mapped_column(ForeignKey("budget_line.id", ondelete="CASCADE"))
 
 
 class Allocation(Base):
@@ -222,6 +255,9 @@ class Allocation(Base):
     )
     # The same slice in the budget line's own currency.
     line_amount: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    # A leftover slice given to a project
+    goal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("goal.id", ondelete="SET NULL", name="fk_allocation_goal"), nullable=True)
 
     arrival: Mapped[IncomeArrival] = relationship(back_populates="allocations")
     line: Mapped[BudgetLine | None] = relationship()
@@ -287,6 +323,11 @@ GOAL_STATUSES = ("planning", "active", "on_hold", "completed", "cancelled")
 IMPORTANCE = ("high", "medium", "low")
 
 
+# Projects' priority runs in bands: every active project gets money before any planning one, then
+# on hold; completed and cancelled come last. The order inside a band is the one the user dragged.
+BAND = {"active": 0, "planning": 1, "on_hold": 2, "completed": 3, "cancelled": 3}
+
+
 class Goal(Base):
     """A project (land, sewing machine, construction) or a savings goal (emergency fund).
 
@@ -305,12 +346,24 @@ class Goal(Base):
     # Money already put in before it was tracked here.
     opening_amount: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     monthly_amount: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)  # when saving for it starts
     target_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     importance: Mapped[str] = mapped_column(String(8), default="medium")
     status: Mapped[str] = mapped_column(String(12), default="planning")
     # Order in which goals get money: 1 comes first.
     rank: Mapped[int] = mapped_column(Integer, default=0)
     funded_from: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Where its monthly amount comes from: a share of the savings taken from each payment
+    # ("savings"), or a line in the month plan paid from income after the bills ("wallet").
+    funding: Mapped[str] = mapped_column(String(8), default="savings", server_default="savings")
+    # A saving goal's target can follow the plan: this many months of essential bills (else `target`)
+    target_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Where a saving goal's money is kept
+    account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("account.id", ondelete="SET NULL", name="fk_goal_account"), nullable=True)
+    # For a wallet project: the income that pays its monthly line
+    paid_by_source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_source.id", ondelete="SET NULL", name="fk_goal_paid_by"), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     items: Mapped[list["GoalItem"]] = relationship(
@@ -347,6 +400,8 @@ class GoalEntry(Base):
     goal_id: Mapped[int] = mapped_column(ForeignKey("goal.id", ondelete="CASCADE"))
     entry_date: Mapped[date] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Money)
+    # "deposit": money put in by hand; "withdrawal": money taken out of a saving goal
+    kind: Mapped[str] = mapped_column(String(10), default="deposit", server_default="deposit")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     goal: Mapped[Goal] = relationship(back_populates="entries")
@@ -429,3 +484,50 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     remember: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+CHAMA_FREQUENCIES = ("weekly", "every_2_weeks", "monthly")
+
+
+class Chama(Base):
+    """One cycle of a merry-go-round: each round every member pays the treasurer, and one member
+    receives it all. A new cycle is a new row, so members and amounts can change between cycles."""
+
+    __tablename__ = "chama"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    cycle: Mapped[int] = mapped_column(Integer, default=1)
+    currency_code: Mapped[str] = mapped_column(ForeignKey("currency.code"))
+    contribution: Mapped[Decimal] = mapped_column(Money)  # what each member pays each round
+    frequency: Mapped[str] = mapped_column(String(16), default="monthly")
+    start_date: Mapped[date] = mapped_column(Date)  # the first round
+    member_count: Mapped[int] = mapped_column(Integer)  # one round per member
+    my_turn: Mapped[int] = mapped_column(Integer)  # the round in which I receive
+    finished: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The income that pays the rounds
+    paid_by_source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_source.id", ondelete="SET NULL", name="fk_chama_paid_by"), nullable=True)
+    # Where my payout goes when I receive it
+    payout_goal_id: Mapped[int | None] = mapped_column(ForeignKey("goal.id", ondelete="SET NULL"), nullable=True)
+    received_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    received_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("goal_entry.id", ondelete="SET NULL"), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    payments: Mapped[list["ChamaPayment"]] = relationship(
+        back_populates="chama", cascade="all, delete-orphan", order_by="ChamaPayment.round")
+
+
+class ChamaPayment(Base):
+    """My contribution for one round, paid to the treasurer."""
+
+    __tablename__ = "chama_payment"
+    __table_args__ = (UniqueConstraint("chama_id", "round", name="uq_chama_payment_round"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chama_id: Mapped[int] = mapped_column(ForeignKey("chama.id", ondelete="CASCADE"))
+    round: Mapped[int] = mapped_column(Integer)
+    paid_on: Mapped[date] = mapped_column(Date)
+
+    chama: Mapped[Chama] = relationship(back_populates="payments")

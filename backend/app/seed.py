@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import (
+    BAND,
     Account, AppSetting, BudgetLine, Currency, ExpectedIncome, Goal, GoalItem, IncomeSource, LineGroup, Location, Month,
     Recipient, SplitRule,
 )
@@ -48,6 +49,8 @@ class Starter:
     goal_items: dict = field(default_factory=dict)
     # plan line name -> goal it counts toward
     linked_lines: dict = field(default_factory=dict)
+    # section name -> the income source that pays its bills
+    paid_by: dict = field(default_factory=dict)
 
 
 STARTER = Starter(
@@ -72,9 +75,6 @@ STARTER = Starter(
                 ("Bills", FIX, E, 0, "Electricity, water, internet", "expense"),
                 ("Family support", VAR, F, 0, "", "expense"),
             ]),
-            ("Savings", [
-                ("Core saving", FIX, E, 0, "A fixed amount saved every month. Change or remove it.", "saving"),
-            ]),
         ]),
     },
     income_sources=[
@@ -85,7 +85,8 @@ STARTER = Starter(
         ("Family", "M-Pesa"),
         ("Me – Bank", "Bank transfer"),  # money moved to your own account at home
     ],
-    usual_recipient={"Home": "Family", "Savings": "Me – Bank"},
+    usual_recipient={"Home": "Family"},
+    paid_by={"Living costs": "Salary", "Home": "Salary"},
 )
 
 
@@ -153,6 +154,12 @@ def seed_income_if_missing(db: Session) -> bool:
             for month in months:
                 db.add(ExpectedIncome(month_id=month.id, source_id=source.id,
                                       amount=Decimal(expected), expected_day=day))
+    db.flush()
+    by_name = {s.name: s.id for s in db.scalars(select(IncomeSource))}
+    for group in db.scalars(select(LineGroup)):
+        wanted = STARTER.paid_by.get(group.name)
+        if wanted in by_name and group.paid_by_source_id is None:
+            group.paid_by_source_id = by_name[wanted]
     db.commit()
     return True
 
@@ -184,7 +191,7 @@ def seed_goals_if_missing(db: Session) -> bool:
     if db.scalars(select(Currency)).first() is None:
         return False
     by_name = {}
-    for rank, row in enumerate(STARTER.goals, start=1):
+    for rank, row in enumerate(sorted(STARTER.goals, key=lambda r: BAND[r[9]]), start=1):  # status bands
         name, kind, category, currency, target, opening, monthly, when, importance, status, source, note = row
         goal = Goal(
             name=name, kind=kind, category=category, currency_code=currency, target=Decimal(target),

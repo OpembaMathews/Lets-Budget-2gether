@@ -13,6 +13,12 @@ export interface Group {
   location_id: number
   sort_order: number
   usual_recipient_id: number | null
+  /** The income that pays this section's bills */
+  paid_by_source_id: number | null
+  /** The app's own Chamas section; its lines follow your chamas */
+  is_chama: boolean
+  /** The app's own Projects section; its lines follow projects paid from the main wallet */
+  is_project: boolean
 }
 
 export interface Location {
@@ -85,6 +91,10 @@ export interface Line {
   goal_id: number | null
   recipient_id: number | null
   debt_id: number | null
+  /** Set on the line the app keeps for a chama's rounds this month */
+  chama_id: number | null
+  /** The income that pays this line, if not its section's */
+  paid_by_source_id: number | null
   note: string | null
   sort_order: number
 }
@@ -201,6 +211,19 @@ export interface SendBody {
 }
 
 export type GoalKind = 'project' | 'saving_goal'
+/** Where a project's monthly amount comes from: a share of the savings from each payment, or a plan line paid from income */
+export type GoalFunding = 'savings' | 'wallet'
+export const GOAL_CATEGORIES = [
+  'Business',
+  'Purchase',
+  'Construction',
+  'Land & property',
+  'Education',
+  'Family & events',
+  'Emergency',
+  'Savings',
+  'Other',
+] as const
 export type GoalStatus = 'planning' | 'active' | 'on_hold' | 'completed' | 'cancelled'
 export type Importance = 'high' | 'medium' | 'low'
 
@@ -233,16 +256,42 @@ export interface Goal {
   target: Money
   opening_amount: Money
   monthly_amount: Money | null
+  start_date: string | null
   target_date: string | null
+  /** Start to finish, in months, when both are set */
+  months_planned: number | null
+  /** 1–2 months is short, 3 or more is long-term */
+  term: 'short' | 'long' | null
+  /** What a month needs from now to finish by the target date */
+  suggested_monthly: Money | null
   importance: Importance
   status: GoalStatus
   rank: number
   funded_from: string | null
+  funding: GoalFunding
+  /** The typed target; `target` is the one in use (months of essentials when target_months is set) */
+  target_amount: Money
+  /** A saving goal's target as months of essential bills, worked out from the plan */
+  target_months: number | null
+  /** Where a saving goal's money is kept */
+  account_id: number | null
+  account_name: string | null
+  /** What it holds now: everything put in, less what was taken out */
+  balance: Money
+  withdrawn: Money
+  /** A saving goal that has reached its target: it takes no savings until money is taken out */
+  full: boolean
+  /** For a wallet project: the income that pays its monthly line */
+  paid_by_source_id: number | null
   note: string | null
   funded: Money
   from_lines: Money
   from_savings: Money
   from_entries: Money
+  /** Leftovers from payments given straight to this project */
+  from_leftover: Money
+  /** Its share of the savings wallet this month */
+  savings_this_month: Money
   needed: Money
   percent: number | null
   spent: Money
@@ -257,6 +306,103 @@ export interface Goal {
   items: GoalItem[]
 }
 
+export type ChamaFrequency = 'weekly' | 'every_2_weeks' | 'monthly'
+
+export interface ChamaRound {
+  round: number
+  date: string
+  is_me: boolean
+  paid: boolean
+  paid_on: string | null
+}
+
+export interface Chama {
+  id: number
+  name: string
+  cycle: number
+  currency_code: string
+  contribution: Money
+  frequency: ChamaFrequency
+  start_date: string
+  end_date: string | null
+  finished: boolean
+  note: string | null
+  paid_by_source_id: number | null
+  member_count: number
+  my_turn: number
+  rounds: ChamaRound[]
+  paid_count: number
+  paid_in: Money
+  /** Rounds not paid yet, and what they come to, to finish this cycle */
+  rounds_left: number
+  still_to_pay: Money
+  next_due: ChamaRound | null
+  this_month: { rounds: number; amount: Money; unpaid: Money }
+  payout: {
+    amount: Money
+    round: number | null
+    date: string | null
+    received: boolean
+    received_on: string | null
+    goal_id: number | null
+    goal_name: string | null
+    goal_currency: string | null
+  }
+}
+
+/** The savings wallet: the percentage of each payment, plus leftovers saved. */
+export interface SavingsView {
+  month: { id: number; label: string; rate: string } | null
+  wallet: {
+    saved: Record<string, Money>
+    /** Savings not labelled for any goal */
+    kept: Record<string, Money>
+    shared: Record<string, Money>
+    /** What saving goals hold: still yours */
+    in_goals: Record<string, Money>
+    /** Savings and leftovers given to projects */
+    to_projects: Record<string, Money>
+  }
+  this_month: {
+    saved: Record<string, Money>
+    leftover_saved: Record<string, Money>
+    leftover_given: Record<string, Money>
+    free: Record<string, Money>
+  }
+  payments: {
+    arrival_id: number
+    source: string
+    date: string
+    currency_code: string
+    amount: Money
+    save_percent: Money | null
+    expected_saving: Money
+    saved: Money
+    bills: Money
+    projects: Money
+    left_over: Money
+    leftover_to: 'savings' | 'project' | null
+    leftover_goal_id: number | null
+    leftover_goal_name: string | null
+  }[]
+  shared: { id: number; name: string; currency_code: string; amount: Money; monthly_amount: Money | null; needed: Money }[]
+  savings_plan_projects: { id: number; name: string; currency_code: string; monthly_amount: Money | null; needed: Money; status: string }[]
+  suggestions: { id: number; name: string; currency_code: string; needed: Money; reason: string }[]
+  envelopes: {
+    id: number
+    name: string
+    currency_code: string
+    balance: Money
+    target: Money
+    target_months: number | null
+    full: boolean
+    account_name: string | null
+    monthly_amount: Money | null
+    status: string
+    withdrawn: Money
+  }[]
+}
+
 export interface GoalsView {
   month: { id: number; label: string; rate: string } | null
   goals: Goal[]
@@ -269,7 +415,6 @@ export interface GoalsView {
   linkable_lines: { line_id: number; name: string; kind: LineKind; where: string | null; currency_code: string; planned: Money }[]
 }
 
-export type SplitOrder = 'bills_first' | 'savings_first'
 
 export interface ReviewView {
   month_id: number
@@ -296,7 +441,7 @@ export interface ReviewView {
     needs_review: number
   }
   balances: {
-    accounts: { account_id: number; name: string; currency_code: string; kind: string; actual_balance: Money | null; note: string | null }[]
+    accounts: { account_id: number; name: string; currency_code: string; kind: string; actual_balance: Money | null; note: string | null; in_goals: Money }[]
     currencies: {
       currency_code: string
       opening: Money | null
@@ -415,7 +560,7 @@ export interface SourceRow extends Source {
 /** One slice of a payment. `amount` is in the payment's currency. */
 export interface Slice {
   id: number
-  kind: 'core_saving' | 'savings' | 'essential' | 'flexible' | 'project' | 'free'
+  kind: 'core_saving' | 'savings' | 'essential' | 'flexible' | 'project' | 'leftover' | 'free'
   amount: Money
   budget_line_id: number | null
   line_amount: Money | null
@@ -438,6 +583,8 @@ export interface Arrival {
   /** Changed by hand, so it is kept when other payments change. */
   adjusted: boolean
   allocations: Slice[]
+  /** The bills this payment pays; nothing else is paid from it */
+  paid_line_ids: number[]
   essentials_left?: Total
   reliable_after?: Total
 }
@@ -458,8 +605,39 @@ export interface Progress {
   covered: Total
 }
 
+/** A bill in the month, with the income that pays it. */
+export interface Bill {
+  id: number
+  name: string
+  currency_code: string
+  priority: Priority
+  planned: Money
+  covered: Money
+  group_id: number
+  group_name: string | null
+  location_name: string | null
+  paid_by_source_id: number | null
+  /** The line names its own income instead of following its section */
+  own_choice: boolean
+  chama_id: number | null
+  goal_id: number | null
+}
+
+/** What one income is asked to carry this month, in its own currency. */
+export interface Carry {
+  source_id: number
+  name: string
+  currency_code: string
+  expected: Money
+  saving: Money
+  bills: Money
+  spare: Money
+}
+
 export interface IncomeView {
   month_id: number
+  bills: Bill[]
+  carry: Carry[]
   status: 'planning' | 'active' | 'closed'
   shortfall_amount: Money | null
   shortfall_source: string | null
@@ -581,6 +759,10 @@ export const api = {
   backToPlanning: (monthId: number) => request<IncomeView>('POST', `/months/${monthId}/back-to-planning`),
   recordArrival: (monthId: number, body: { source_id: number; amount: string; received_date: string; note?: string }) =>
     request<IncomeView>('POST', `/months/${monthId}/arrivals`, body),
+  savings: (monthId: number) => request<SavingsView>('GET', `/savings?month_id=${monthId}`),
+  /** Save a payment's leftover, give it to a project, or (null) keep it free to spend. */
+  setLeftover: (arrivalId: number, body: { to: 'savings' | 'project' | null; goal_id?: number | null }) =>
+    request<IncomeView>('PUT', `/arrivals/${arrivalId}/leftover`, body),
   resuggest: (arrivalId: number) => request<IncomeView>('POST', `/arrivals/${arrivalId}/resuggest`),
   setAllocations: (arrivalId: number, body: { kind: string; budget_line_id: number | null; amount: string }[]) =>
     request<IncomeView>('PUT', `/arrivals/${arrivalId}/allocations`, body),
@@ -610,13 +792,32 @@ export const api = {
   updateGoalItem: (monthId: number, id: number, body: Partial<{ name: string; category: string | null; estimate: string; actual: string | null; done: boolean }>) =>
     request<GoalsView>('PATCH', `/goal-items/${id}?month_id=${monthId}`, body),
   deleteGoalItem: (monthId: number, id: number) => request<GoalsView>('DELETE', `/goal-items/${id}?month_id=${monthId}`),
-  addGoalEntry: (monthId: number, id: number, body: { entry_date: string; amount: string; note?: string | null }) =>
+  addGoalEntry: (monthId: number, id: number, body: { entry_date: string; amount: string; note?: string | null; kind?: 'deposit' | 'withdrawal' }) =>
     request<GoalsView>('POST', `/goals/${id}/entries?month_id=${monthId}`, body),
   deleteGoalEntry: (monthId: number, id: number) => request<GoalsView>('DELETE', `/goal-entries/${id}?month_id=${monthId}`),
 
+  chamas: (monthId: number) => request<{ chamas: Chama[] }>('GET', `/chamas?month_id=${monthId}`),
+  createChama: (
+    monthId: number,
+    body: { name: string; currency_code: string; contribution: string; frequency: ChamaFrequency; start_date: string; member_count: number; my_turn: number; payout_goal_id: number | null; paid_by_source_id?: number | null },
+  ) => request<{ chamas: Chama[] }>('POST', `/chamas?month_id=${monthId}`, body),
+  updateChama: (
+    monthId: number,
+    id: number,
+    body: Partial<{ name: string; currency_code: string; contribution: string; frequency: ChamaFrequency; start_date: string; member_count: number; my_turn: number; payout_goal_id: number | null; paid_by_source_id: number | null; finished: boolean; note: string | null }>,
+  ) => request<{ chamas: Chama[] }>('PATCH', `/chamas/${id}?month_id=${monthId}`, body),
+  setChamaRoundPaid: (monthId: number, id: number, round: number, paid: boolean) =>
+    request<{ chamas: Chama[] }>('PUT', `/chamas/${id}/rounds/${round}?month_id=${monthId}`, { paid }),
+  setChamaReceived: (monthId: number, id: number, received: boolean) =>
+    request<{ chamas: Chama[] }>('PUT', `/chamas/${id}/payout?month_id=${monthId}`, { received }),
+  nextChamaCycle: (monthId: number, id: number) =>
+    request<{ chamas: Chama[] }>('POST', `/chamas/${id}/next-cycle?month_id=${monthId}`, {}),
+  deleteChama: (monthId: number, id: number) => request<{ chamas: Chama[] }>('DELETE', `/chamas/${id}?month_id=${monthId}`),
+
   orderGoals: (monthId: number, ids: number[]) => request<GoalsView>('PUT', `/goals/order?month_id=${monthId}`, { ids }),
-  splitOrder: () => request<{ order: SplitOrder }>('GET', '/settings/split-order'),
-  setSplitOrder: (order: SplitOrder) => request<{ order: SplitOrder }>('PUT', '/settings/split-order', { order }),
+  /** Choose the bills a payment pays. Only these are paid; the rest of it is left over. */
+  setPaidLines: (arrivalId: number, lineIds: number[]) =>
+    request<IncomeView>('PUT', `/arrivals/${arrivalId}/lines`, { line_ids: lineIds }),
   /** Whether this budget still opens on the first-time set-up guide. */
   setup: () => request<{ pending: boolean }>('GET', '/settings/setup'),
   setSetup: (pending: boolean) => request<{ pending: boolean }>('PUT', '/settings/setup', { pending }),
@@ -681,7 +882,7 @@ export const api = {
   deleteLocation: (id: number) => request<void>('DELETE', `/locations/${id}`),
 
   createGroup: (body: { name: string; location_id: number }) => request<Group>('POST', '/groups', body),
-  updateGroup: (id: number, body: { name?: string; usual_recipient_id?: number | null }) =>
+  updateGroup: (id: number, body: { name?: string; usual_recipient_id?: number | null; paid_by_source_id?: number | null }) =>
     request<Group>('PATCH', `/groups/${id}`, body),
   deleteGroup: (id: number) => request<void>('DELETE', `/groups/${id}`),
 

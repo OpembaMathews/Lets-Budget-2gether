@@ -496,7 +496,9 @@ function LocationStep(props: { ctx: Ctx; location: Location }) {
   const lines = month.data.lines.filter((l) => l.kind === 'expense')
   const allLines = month.data.lines
   // Sections that only hold savings or repayments are set up in later steps.
-  const groups = loc.groups.filter((g) => lines.some((l) => l.group_id === g.id) || !allLines.some((l) => l.group_id === g.id))
+  const groups = loc.groups.filter(
+    (g) => !g.is_chama && !g.is_project && (lines.some((l) => l.group_id === g.id) || !allLines.some((l) => l.group_id === g.id)),
+  )
   const total = lines
     .filter((l) => groups.some((g) => g.id === l.group_id))
     .reduce((sum, l) => sum + convert(Number(l.planned), l.currency_code, currency, ctx.rate), 0)
@@ -662,58 +664,21 @@ function RecipientsBox(props: { ctx: Ctx; recipients: { id: number; name: string
 
 function SavingsStep(props: { ctx: Ctx }) {
   const { ctx } = props
-  const month = useQuery({ queryKey: ['setup-month', ctx.monthId], queryFn: () => api.month(ctx.monthId) })
   const income = useQuery({ queryKey: ['setup-income', ctx.monthId], queryFn: () => api.income(ctx.monthId) })
-  const order = useQuery({ queryKey: ['setup-order'], queryFn: api.splitOrder })
-  if (!month.data || !income.data) return <p className="text-slate-500">Loading…</p>
-  const core = month.data.lines.find((l) => l.is_core)
+  if (!income.data) return <p className="text-slate-500">Loading…</p>
   const sources = income.data.sources.filter((s) => s.active)
-  const chosen = order.data?.order ?? 'bills_first'
-
-  async function addCore() {
-    const group = await sectionFor(ctx.meta, 'KES', 'Savings')
-    const line = await api.createLine(ctx.monthId, { group_id: group.id, name: 'Core saving', currency_code: 'KES', kind: 'saving', line_type: 'fixed', priority: 'essential' })
-    await api.updateLine(line.id, { is_core: true })
-  }
 
   return (
     <div className="space-y-4">
-      <Intro>The app saves for you in two ways, so saving does not depend on what happens to be left over.</Intro>
+      <Intro>
+        You have one savings plan: a percentage of every payment, put aside before the bills, so saving does not depend
+        on what happens to be left over. Your savings wallet then feeds the projects you put on the savings plan.
+      </Intro>
 
       <Card className="p-4">
-        <h2 className="font-semibold text-brand-900">1. Core saving</h2>
+        <h2 className="font-semibold text-brand-900">1. A share of every payment</h2>
         <p className="mb-3 text-sm text-slate-600">
-          One fixed amount you save every month, whatever happens. It is taken from regular income only, and the app
-          asks for a reason if you ever lower it. Leave it at 0 if you are not ready for one.
-        </p>
-        {core ? (
-          <div className="flex items-center gap-2 text-sm">
-            <Field
-              ariaLabel="Core saving amount"
-              numeric
-              className="w-32"
-              value={core.planned}
-              onCommit={(v) =>
-                ctx.run(() => api.updateLine(core.id, { planned: v, ...(Number(v) < Number(core.planned) ? { reason: 'Changed during set-up' } : {}) }))
-              }
-            />
-            <span className="font-semibold">{ccy(core.currency_code)} every month</span>
-            {core.currency_code !== 'NTD' && Number(core.planned) > 0 && (
-              <span className="num text-slate-500">≈ {money(Number(core.planned) / ctx.rate, 'NTD')}</span>
-            )}
-          </div>
-        ) : (
-          <Button variant="ghost" onClick={() => void ctx.run(addCore)}>
-            Add a core saving
-          </Button>
-        )}
-      </Card>
-
-      <Card className="p-4">
-        <h2 className="font-semibold text-brand-900">2. A share of every payment</h2>
-        <p className="mb-3 text-sm text-slate-600">
-          On top of the core saving, a percentage of each payment can be saved. This is what later feeds your
-          projects. Type 0 for a source you do not want to save from.
+          The percentage saved from each payment as it arrives. Type 0 for a source you do not want to save from.
         </p>
         <div className="space-y-2">
           {sources.map((s) =>
@@ -740,27 +705,13 @@ function SavingsStep(props: { ctx: Ctx }) {
       </Card>
 
       <Card className="p-4">
-        <h2 className="font-semibold text-brand-900">3. What gets paid first</h2>
-        <p className="mb-3 text-sm text-slate-600">When a payment is not enough for everything, which comes first?</p>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {(
-            [
-              ['bills_first', 'Bills first', 'Every bill is paid first. Then the core saving, extra savings and projects.'],
-              ['savings_first', 'Savings first', 'Each payment puts savings aside first, then pays bills and projects.'],
-            ] as const
-          ).map(([value, title, text]) => (
-            <label
-              key={value}
-              className={'flex cursor-pointer gap-2 rounded-lg border p-3 text-sm ' + (chosen === value ? 'border-brand-600 bg-brand-50' : 'border-slate-200')}
-            >
-              <input type="radio" name="split-order" className="mt-1 accent-brand-700" checked={chosen === value} onChange={() => void ctx.run(() => api.setSplitOrder(value))} />
-              <span>
-                <strong className="block text-brand-900">{title}</strong>
-                <span className="text-slate-600">{text}</span>
-              </span>
-            </label>
-          ))}
-        </div>
+        <h2 className="font-semibold text-brand-900">2. Which income pays which bills</h2>
+        <p className="text-sm text-slate-600">
+          Each payment puts its savings aside first, then pays only the bills you give it. On the Month plan, choose
+          which income pays each section (a single line can be paid by another). When a payment arrives, its own bills
+          are ticked for you; untick or add any. Nothing is paid that is not ticked, and what is left over is yours to
+          save or give to a project.
+        </p>
       </Card>
     </div>
   )
@@ -1033,12 +984,14 @@ function FinishStep(props: { ctx: Ctx }) {
   const reliable = Number(fit.reliable.NTD)
   const plan = Number(fit.plan.NTD)
   const lines = month.data.lines
-  const core = lines.find((l) => l.is_core)
   const empty = lines.filter((l) => Number(l.planned) === 0 && !l.is_core)
+  const saving = income.data.sources
+    .filter((s) => s.active && (s.rule_type === 'percent_first' || s.rule_type === 'three_way') && Number(s.save_percent) > 0)
+    .map((s) => `${s.name} ${Number(s.save_percent)}%`)
   const homeSections = ctx.meta.locations
     .filter((l) => l.default_currency === 'KES')
     .flatMap((l) => l.groups)
-    .filter((g) => lines.some((l) => l.group_id === g.id && Number(l.planned) > 0))
+    .filter((g) => !g.is_chama && !g.is_project && lines.some((l) => l.group_id === g.id && Number(l.planned) > 0))
   const noRecipient = homeSections.filter((g) => g.usual_recipient_id === null)
   const openGoals = goals.data.goals.filter((g) => g.status !== 'completed' && g.status !== 'cancelled')
   const openDebts = debts.data.debts.filter((d) => d.status === 'open')
@@ -1051,7 +1004,7 @@ function FinishStep(props: { ctx: Ctx }) {
     gaps.push({ must: true, text: `Your plan is ${money(fit.gap_ntd, 'NTD')} larger than your regular income. Lower some flexible lines, or the month cannot be started.` })
   if (noRecipient.length > 0)
     gaps.push({ must: false, text: `No one is chosen to receive: ${noRecipient.map((g) => g.name).join(', ')}.` })
-  if (core && Number(core.planned) === 0) gaps.push({ must: false, text: 'Your core saving is 0. You can set one at any time on the Month plan.' })
+  if (saving.length === 0) gaps.push({ must: false, text: 'No income source saves a percentage yet. You can set one on the Savings step or in Settings.' })
   if (empty.length > 0)
     gaps.push({ must: false, text: `${empty.length} line${empty.length === 1 ? ' has' : 's have'} no budget: ${empty.slice(0, 4).map((l) => l.name).join(', ')}${empty.length > 4 ? '…' : ''}. Remove them or give them an amount.` })
   if (ctx.meta.accounts.filter((a) => a.active).length === 0) gaps.push({ must: false, text: 'No accounts are listed, so the month-end balance check has nothing to compare.' })
@@ -1060,7 +1013,7 @@ function FinishStep(props: { ctx: Ctx }) {
     ['Regular income expected', money(reliable, 'NTD')],
     ['Planned for the month', money(plan, 'NTD')],
     [fit.fits ? 'Room left' : 'Short by', money(Math.abs(reliable - plan), 'NTD')],
-    ['Core saving', core ? money(core.planned, core.currency_code) : 'None'],
+    ['Savings plan', saving.length > 0 ? saving.join(', ') : 'None yet'],
     ['Projects and goals', String(openGoals.length)],
     ['Debts', String(openDebts.length)],
     ['Exchange rate', `1 ${ccy('NTD')} = ${ctx.rate} ${ccy('KES')}`],

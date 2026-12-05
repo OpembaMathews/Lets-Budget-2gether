@@ -106,6 +106,40 @@ def test_order_can_be_changed_and_completed_goals_drop_to_the_end(api):
     assert v["goals"][v["open_count"]]["id"] == second["id"]   # first of the closed ones
 
 
+def test_priority_goes_by_group_active_then_planning_then_on_hold(api):
+    band = {"active": 0, "planning": 1, "on_hold": 2, "completed": 3, "cancelled": 3}
+
+    def in_bands(v):
+        return [band[g["status"]] for g in v["goals"]] == sorted(band[g["status"]] for g in v["goals"])
+
+    v = goals(api)
+    assert in_bands(v)
+    mid = month(api)["id"]
+    planning = [g for g in v["goals"] if g["status"] == "planning"]
+    active = [g for g in v["goals"] if g["status"] == "active"]
+
+    # Dragging a planning project to the very top does not put it ahead of the active ones
+    ids = [planning[-1]["id"]] + [g["id"] for g in v["goals"] if g["id"] != planning[-1]["id"]]
+    v = api.put("/api/goals/order", params={"month_id": mid}, json={"ids": ids}).json()
+    assert in_bands(v)
+    assert [g["id"] for g in v["goals"] if g["status"] == "planning"][0] == planning[-1]["id"]  # first of its group
+
+    # Making it active puts it in the active group, where it was dropped
+    ids = [g["id"] for g in active[:1]] + [planning[-1]["id"]] + [g["id"] for g in v["goals"]
+                                                                   if g["id"] not in (active[0]["id"], planning[-1]["id"])]
+    api.patch(f"/api/goals/{planning[-1]['id']}", json={"status": "active"})
+    v = api.put("/api/goals/order", params={"month_id": mid}, json={"ids": ids}).json()
+    assert in_bands(v)
+    assert [g["id"] for g in v["goals"]][:2] == [active[0]["id"], planning[-1]["id"]]
+
+    # On hold drops below every planning project; moving up stays inside its own group
+    held = active[0]
+    v = api.patch(f"/api/goals/{held['id']}", json={"status": "on_hold"}).json()
+    assert in_bands(v) and v["goals"][v["open_count"] - 1]["id"] == held["id"]
+    v = api.post(f"/api/goals/{held['id']}/move", json={"direction": "up"}).json()
+    assert in_bands(v) and goal(v, held["name"])["status"] == "on_hold"
+
+
 def test_new_project_and_deleting_keeps_the_plan_line(api):
     m = month(api)
     v = api.post("/api/goals", json={"name": "Water tank", "target": "25000", "monthly_amount": "5000"}).json()
